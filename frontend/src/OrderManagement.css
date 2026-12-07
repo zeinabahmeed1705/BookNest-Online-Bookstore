@@ -1,0 +1,83 @@
+
+.order-management {
+  max-width: 900px;
+  margin: 30px auto;
+  padding: 25px;
+  text-align: left;
+}
+
+.order-management h2 {
+  text-align: center;
+  margin-bottom: 25px;
+}
+
+.order-checkout,
+.order-card,
+.order-details {
+  background: #ffffff;
+  color: #333333;
+  border: 1px solid #dddddd;
+  border-radius: 10px;
+  padding: 20px;
+  margin-bottom: 20px;
+}
+
+.order-management button {
+  background-color: #345b4c;
+  color: white;
+  border: none;
+  padding: 10px 18px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.order-management button:hover {
+  background-color: #264438;
+}
+
+.order-management button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.order-status {
+  padding: 5px 12px;
+  border-radius: 15px;
+  font-weight: bold;
+  text-transform: capitalize;
+}
+
+.order-status.pending {
+  background-color: #fff3cd;
+  color: #856404;
+}
+
+.order-status.processing {
+  background-color: #cfe2ff;
+  color: #084298;
+}
+
+.order-status.shipped {
+  background-color: #e2d9f3;
+  color: #59359a;
+}
+
+.order-status.delivered {
+  background-color: #d1e7dd;
+  color: #0f5132;
+}
+
+.order-item {
+  border-bottom: 1px solid #dddddd;
+  padding: 12px 0;
+}
+
+.order-success {
+  color: green;
+  font-weight: bold;
+}
+
+.order-error {
+  color: red;
+  font-weight: bold;
+}

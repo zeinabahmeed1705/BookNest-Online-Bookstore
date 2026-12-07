@@ -1,5 +1,6 @@
 import './App.css'
 import BookManagement from './BookManagement.jsx'
+import OrderManagement from './OrderManagement.jsx'
 
 function App() {
   return (
@@ -18,6 +19,7 @@ function App() {
       </main>
 
       <BookManagement />
+      <OrderManagement />
     </div>
   )
 }

@@ -1,0 +1,10 @@
+const express = require('express');
+const protect = require('../middleware/authMiddleware');
+const { createReview, getReviews, getReviewById, updateReview, deleteReview } = require('../controllers/reviewController');
+const router = express.Router();
+router.post('/', protect, createReview);
+router.get('/book/:bookId', getReviews);
+router.get('/:id', getReviewById);
+router.put('/:id', protect, updateReview);
+router.delete('/:id', protect, deleteReview);
+module.exports = router;

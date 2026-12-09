@@ -1,0 +1,12 @@
+.book-reviews { max-width: 600px; }
+.review-card { text-align: left; padding: 18px; margin: 14px 0; border: 1px solid #d5ddd5; border-radius: 8px; }
+.review-stars, .rating-picker button { color: #9a620b; font-size: 24px; }
+.review-comment { white-space: pre-wrap; overflow-wrap: anywhere; }
+.review-actions, .rating-picker { display: flex; gap: 8px; flex-wrap: wrap; }
+.review-actions { margin-top: 12px; }
+.rating-picker { justify-content: center; }
+.rating-picker button { width: auto; margin: 0; padding: 4px 8px; background: transparent; border: 1px solid #d5ddd5; }
+.rating-picker button[aria-pressed='true'] { border-color: #244b38; }
+.book-reviews textarea { width: 100%; resize: vertical; padding: 12px; border: 1px solid #d5ddd5; border-radius: 7px; font: inherit; }
+.book-reviews .review-error { color: #a12c24; }
+.book-reviews .review-success { color: #244b38; }

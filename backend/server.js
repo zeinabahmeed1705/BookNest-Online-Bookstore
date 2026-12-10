@@ -1,4 +1,4 @@
-
+const wishlistRoutes = require("./routes/wishlistRoutes");
 const express = require("express");
 const cors = require("cors");
 require("dotenv").config();
@@ -24,7 +24,7 @@ app.use("/api/books", bookRoutes);
 app.use("/api/cart", cartRoutes);
 app.use("/api/reviews", reviewRoutes);
 app.use("/api/orders", orderRoutes);
-
+app.use("/api/wishlist", wishlistRoutes);
 // Health check
 app.get("/api/health", (req, res) => {
   res.status(200).json({ status: "ok" });

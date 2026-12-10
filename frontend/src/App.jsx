@@ -6,6 +6,7 @@ import ShoppingCart from "./ShoppingCart";
 import BookReviews from "./BookReviews";
 import BookManagement from "./BookManagement.jsx";
 import OrderManagement from "./OrderManagement.jsx";
+import Wishlist from "./Wishlist";
 
 function App() {
   const [page, setPage] = useState("home");
@@ -194,6 +195,44 @@ function App() {
     }
   };
 
+  // Add a book to the wishlist
+  const addToWishlist = async (bookId) => {
+    const currentToken = sessionStorage.getItem("token");
+
+    if (!currentToken) {
+      setMessage("Please login first to use your wishlist.");
+      setPage("login");
+      return;
+    }
+
+    try {
+      const response = await fetch(
+        "http://localhost:3000/api/wishlist",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${currentToken}`,
+          },
+          body: JSON.stringify({ bookId }),
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        setMessage(
+          data.message || "Could not add book to wishlist."
+        );
+        return;
+      }
+
+      setMessage("Book added to your wishlist!");
+    } catch (error) {
+      setMessage("Could not connect to the server.");
+    }
+  };
+
   // Update cart quantity
   const updateQuantity = async (bookId, quantity) => {
     const currentToken = sessionStorage.getItem("token");
@@ -285,9 +324,15 @@ function App() {
           </button>
 
           {token && (
-            <button onClick={() => setPage("orders")}>
-              My Orders
-            </button>
+            <>
+              <button onClick={() => setPage("wishlist")}>
+                My Wishlist
+              </button>
+
+              <button onClick={() => setPage("orders")}>
+                My Orders
+              </button>
+            </>
           )}
 
           {token ? (
@@ -359,6 +404,12 @@ function App() {
                   </button>
 
                   <button
+                    onClick={() => addToWishlist(book._id)}
+                  >
+                    ❤️ Add to Wishlist
+                  </button>
+
+                  <button
                     onClick={() => {
                       setSelectedBook(book);
                       setPage("reviews");
@@ -370,6 +421,24 @@ function App() {
               ))
             )}
           </section>
+        )}
+
+        {/* Wishlist */}
+        {page === "wishlist" && (
+          token ? (
+            <Wishlist
+              token={token}
+              onBack={() => setPage("books")}
+            />
+          ) : (
+            <section>
+              <p>Please login to view your wishlist.</p>
+
+              <button onClick={() => openPage("login")}>
+                Login
+              </button>
+            </section>
+          )
         )}
 
         {/* Book Reviews */}

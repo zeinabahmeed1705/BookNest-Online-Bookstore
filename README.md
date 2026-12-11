@@ -216,7 +216,57 @@ respective use cases.
 
 ## 6. Run it locally
 
-> Leave this section as it is until Submission 2 (Thursday 10 December
-> 2026, 23:59). Then fill it in: we follow these steps to run your
-> project.
+### Prerequisites
+- Node.js and npm installed.
+- A MongoDB Atlas connection string.
+
+### Backend setup
+
+Open a terminal and run:
+
+```bash
+cd backend
+npm install
+```
+
+Create a `.env` file inside the `backend/` folder using `.env.example` as a template.
+
+Add the following environment variables:
+
+```env
+MONGODB_URI=your_mongodb_connection_string
+JWT_SECRET=your_secret_key
+```
+
+- `MONGODB_URI`: MongoDB Atlas connection string used to connect the application to the database.
+- `JWT_SECRET`: Secret key used to sign and verify JSON Web Tokens for authentication.
+
+Start the backend:
+
+```bash
+npm start
+```
+
+The backend runs on:
+
+`http://localhost:3000`
+
+Health check:
+
+`http://localhost:3000/api/health`
+
+### Frontend setup
+
+Open a second terminal and run:
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+The frontend runs at the local URL displayed by Vite, usually:
+
+`http://localhost:5173`
+
 

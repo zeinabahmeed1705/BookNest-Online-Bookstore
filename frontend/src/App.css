@@ -130,6 +130,82 @@ section p button {
   margin-left: 5px;
 }
 
+/* Labeled form fields */
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: left;
+}
+
+.form-field label {
+  font-size: 14px;
+  font-weight: bold;
+  color: #244b38;
+}
+
+.password-row {
+  position: relative;
+}
+
+.password-row input {
+  padding-right: 76px;
+}
+
+section form .password-toggle {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  width: auto;
+  margin: 0;
+  padding: 7px 12px;
+  font-size: 13px;
+  background-color: transparent;
+  color: #244b38;
+  border: 1px solid #d5ddd5;
+}
+
+section form .password-toggle:hover {
+  background-color: #f8f5ed;
+}
+
+section form .password-toggle:focus-visible,
+.forgot-link:focus-visible {
+  outline: 2px solid #37684d;
+  outline-offset: 2px;
+}
+
+main .field-hint {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: #66736a;
+}
+
+.forgot-link {
+  align-self: flex-end;
+  font-size: 14px;
+  color: #244b38;
+}
+
+.forgot-link:hover {
+  color: #37684d;
+}
+
+/* Form feedback (darker red/green for readable contrast) */
+main .form-message {
+  font-weight: bold;
+}
+
+main .form-message.error-message {
+  color: #b3261e;
+}
+
+main .form-message.success-message {
+  color: #1e7a3c;
+}
+
 @media (max-width: 600px) {
   header h1 {
     font-size: 29px;

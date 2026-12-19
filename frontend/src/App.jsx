@@ -8,14 +8,33 @@ import BookManagement from "./BookManagement.jsx";
 import OrderManagement from "./OrderManagement.jsx";
 import Wishlist from "./Wishlist";
 
+// Limits that match the backend's registration rules
+const NAME_MAX_LENGTH = 60;
+const EMAIL_MAX_LENGTH = 254;
+const PASSWORD_MIN_LENGTH = 8;
+const PASSWORD_MAX_LENGTH = 72;
+const PASSWORD_RULE_MESSAGE =
+  "Password must be 8–72 characters and include letters and numbers";
+
+const isValidPassword = (value) =>
+  value.length >= PASSWORD_MIN_LENGTH &&
+  value.length <= PASSWORD_MAX_LENGTH &&
+  /\p{L}/u.test(value) &&
+  /\d/.test(value);
+
 function App() {
   const [page, setPage] = useState("home");
+
+  const [user, setUser] = useState(null);
 
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
 
-  const [message, setMessage] = useState("");
+  const [messageText, setMessageText] = useState("");
+  const [messageType, setMessageType] = useState("");
   const [loading, setLoading] = useState(false);
 
   const [books, setBooks] = useState([]);
@@ -24,10 +43,20 @@ function App() {
 
   const token = sessionStorage.getItem("token");
 
+  // Show a message; type is "error", "success", or "" for neutral
+  const message = messageText;
+  const setMessage = (text, type = "") => {
+    setMessageText(text);
+    setMessageType(type);
+  };
+
+  // Reset login and registration forms
   const resetForm = () => {
     setName("");
     setEmail("");
     setPassword("");
+    setConfirmPassword("");
+    setShowPassword(false);
     setMessage("");
   };
 
@@ -79,9 +108,11 @@ function App() {
     }
   };
 
-  useEffect(() => {
+useEffect(() => {
+  if (page === "books") {
     loadBooks();
-  }, []);
+  }
+}, [page]);
 
   useEffect(() => {
     if (token) {
@@ -96,6 +127,19 @@ function App() {
     event.preventDefault();
 
     setMessage("");
+
+    if (page === "register") {
+      if (!isValidPassword(password)) {
+        setMessage(PASSWORD_RULE_MESSAGE, "error");
+        return;
+      }
+
+      if (password !== confirmPassword) {
+        setMessage("Passwords do not match", "error");
+        return;
+      }
+    }
+
     setLoading(true);
 
     const endpoint =
@@ -122,32 +166,40 @@ function App() {
 
       if (!response.ok) {
         setMessage(
-          data.message || "Something went wrong."
+          data.message || "Something went wrong. Please try again.",
+          "error"
         );
         return;
       }
 
       if (data.token) {
         sessionStorage.setItem("token", data.token);
+        setUser(data.user);
       }
 
-      setMessage(data.message || "Success!");
+      setMessage(data.message || "Success!", "success");
+      setPassword("");
+      setConfirmPassword("");
+      setShowPassword(false);
 
       if (page === "register") {
-        setPage("login");
+        setPage("books");
         setName("");
-        setPassword("");
       } else {
         setPage("books");
         await loadCart();
       }
-    } catch (error) {
-      setMessage("Could not connect to the server.");
+    } catch {
+      setMessage(
+        "Could not connect to the server. Please try again.",
+        "error"
+      );
     } finally {
       setLoading(false);
     }
   };
 
+  // Navigate between pages
   const openPage = (nextPage) => {
     resetForm();
     setPage(nextPage);
@@ -184,14 +236,14 @@ function App() {
       const data = await response.json();
 
       if (!response.ok) {
-        alert(data.message || "Could not add book.");
+        setMessage(data.message || "Could not add book.");
         return;
       }
 
       setCartItems(data.items || []);
-      alert("Book added to cart!");
+      setMessage("Book added to cart!");
     } catch (error) {
-      alert("Could not connect to the server.");
+      setMessage("Could not connect to the server.");
     }
   };
 
@@ -255,10 +307,12 @@ function App() {
       if (response.ok) {
         setCartItems(data.items || []);
       } else {
-        alert(data.message || "Could not update quantity.");
+        setMessage(
+          data.message || "Could not update quantity."
+        );
       }
     } catch (error) {
-      alert("Could not connect to the server.");
+      setMessage("Could not connect to the server.");
     }
   };
 
@@ -282,22 +336,30 @@ function App() {
       if (response.ok) {
         setCartItems(data.items || []);
       } else {
-        alert(data.message || "Could not remove book.");
+        setMessage(
+          data.message || "Could not remove book."
+        );
       }
     } catch (error) {
-      alert("Could not connect to the server.");
+      setMessage("Could not connect to the server.");
     }
   };
 
   // Logout
-  const logout = () => {
-    sessionStorage.removeItem("token");
 
-    setCartItems([]);
-    setSelectedBook(null);
-    setMessage("You have logged out.");
-    setPage("home");
-  };
+// Logout
+const logout = () => {
+  sessionStorage.removeItem("token");
+  localStorage.removeItem("token");
+  localStorage.removeItem("user");
+
+  setUser(null);
+  setCartItems([]);
+  setSelectedBook(null);
+  setMessage("You have logged out.");
+  setPage("home");
+};
+
 
   return (
     <div className="app">
@@ -311,25 +373,37 @@ function App() {
         </p>
 
         <nav>
-          <button onClick={() => setPage("home")}>
+          <button onClick={() => openPage("home")}>
             Home
           </button>
 
-          <button onClick={() => setPage("books")}>
+          <button onClick={() => openPage("books")}>
             Books
           </button>
 
-          <button onClick={() => setPage("cart")}>
+         {user?.role === "admin" && (
+  <button onClick={() => openPage("add-book")}>
+    Add Book
+  </button>
+)}
+
+          {user?.role === "admin" && (
+            <button onClick={() => openPage("admin")}>
+              Admin Dashboard
+            </button>
+          )}
+
+          <button onClick={() => openPage("cart")}>
             Shopping Cart ({cartItems.length})
           </button>
 
           {token && (
             <>
-              <button onClick={() => setPage("wishlist")}>
+              <button onClick={() => openPage("wishlist")}>
                 My Wishlist
               </button>
 
-              <button onClick={() => setPage("orders")}>
+              <button onClick={() => openPage("orders")}>
                 My Orders
               </button>
             </>
@@ -354,13 +428,27 @@ function App() {
       </header>
 
       <main>
-        {message && (
-          <p role="status">{message}</p>
-        )}
+        {message &&
+          (messageType === "error" ? (
+            <p role="alert" className="form-message error-message">
+              {message}
+            </p>
+          ) : (
+            <p
+              role="status"
+              className={
+                messageType === "success"
+                  ? "form-message success-message"
+                  : undefined
+              }
+            >
+              {message}
+            </p>
+          ))}
 
         {/* Home */}
         {page === "home" && (
-          <>
+          <section>
             <h2>Welcome to BookNest!</h2>
 
             <p>
@@ -368,12 +456,10 @@ function App() {
               and enjoy online shopping.
             </p>
 
-            <button onClick={() => setPage("books")}>
+            <button onClick={() => openPage("books")}>
               Explore Books
             </button>
-
-            <BookManagement />
-          </>
+          </section>
         )}
 
         {/* Book Catalog */}
@@ -423,12 +509,38 @@ function App() {
           </section>
         )}
 
+        {/* Public Add Book Page */}
+        {page === "add-book" && (
+          <BookManagement isAdmin={false} />
+        )}
+
+        {/* Admin Dashboard */}
+        {page === "admin" && (
+          user?.role === "admin" ? (
+            <section>
+              <h2>Admin Dashboard</h2>
+
+              <BookManagement
+                isAdmin={true}
+                token={token}
+              />
+            </section>
+          ) : (
+            <section>
+              <p>Access denied. Admins only.</p>
+              <button onClick={() => openPage("home")}>
+                Back to Home
+              </button>
+            </section>
+          )
+        )}
+
         {/* Wishlist */}
         {page === "wishlist" && (
           token ? (
             <Wishlist
               token={token}
-              onBack={() => setPage("books")}
+              onBack={() => openPage("books")}
             />
           ) : (
             <section>
@@ -447,7 +559,7 @@ function App() {
             key={selectedBook._id}
             book={selectedBook}
             token={token}
-            onBack={() => setPage("books")}
+            onBack={() => openPage("books")}
             onLogin={() => openPage("login")}
           />
         )}
@@ -503,43 +615,131 @@ function App() {
 
             <form onSubmit={handleSubmit}>
               {page === "register" && (
+                <div className="form-field">
+                  <label htmlFor="auth-name">Full name</label>
+                  <input
+                    id="auth-name"
+                    name="name"
+                    type="text"
+                    autoComplete="name"
+                    placeholder="Full Name"
+                    value={name}
+                    maxLength={NAME_MAX_LENGTH}
+                    onChange={(event) =>
+                      setName(event.target.value)
+                    }
+                    required
+                  />
+                </div>
+              )}
+
+              <div className="form-field">
+                <label htmlFor="auth-email">Email address</label>
                 <input
-                  type="text"
-                  placeholder="Full Name"
-                  value={name}
+                  id="auth-email"
+                  name="email"
+                  type="email"
+                  autoComplete="email"
+                  placeholder="Email Address"
+                  value={email}
+                  maxLength={EMAIL_MAX_LENGTH}
                   onChange={(event) =>
-                    setName(event.target.value)
+                    setEmail(event.target.value)
                   }
                   required
                 />
+              </div>
+
+              <div className="form-field">
+                <label htmlFor="auth-password">Password</label>
+                <div className="password-row">
+                  <input
+                    id="auth-password"
+                    name="password"
+                    type={showPassword ? "text" : "password"}
+                    autoComplete={
+                      page === "register"
+                        ? "new-password"
+                        : "current-password"
+                    }
+                    placeholder="Password"
+                    value={password}
+                    minLength={
+                      page === "register"
+                        ? PASSWORD_MIN_LENGTH
+                        : undefined
+                    }
+                    maxLength={PASSWORD_MAX_LENGTH}
+                    aria-describedby={
+                      page === "register" ? "password-hint" : undefined
+                    }
+                    onChange={(event) =>
+                      setPassword(event.target.value)
+                    }
+                    required
+                  />
+                  <button
+                    type="button"
+                    className="password-toggle"
+                    aria-controls="auth-password"
+                    aria-pressed={showPassword}
+                    aria-label={
+                      showPassword ? "Hide password" : "Show password"
+                    }
+                    onClick={() => setShowPassword((shown) => !shown)}
+                  >
+                    {showPassword ? "Hide" : "Show"}
+                  </button>
+                </div>
+                {page === "register" && (
+                  <p id="password-hint" className="field-hint">
+                    8–72 characters, with at least one letter and one
+                    number.
+                  </p>
+                )}
+              </div>
+
+              {page === "register" && (
+                <div className="form-field">
+                  <label htmlFor="auth-confirm-password">
+                    Confirm password
+                  </label>
+                  <input
+                    id="auth-confirm-password"
+                    name="confirmPassword"
+                    type={showPassword ? "text" : "password"}
+                    autoComplete="new-password"
+                    placeholder="Confirm Password"
+                    value={confirmPassword}
+                    maxLength={PASSWORD_MAX_LENGTH}
+                    onChange={(event) =>
+                      setConfirmPassword(event.target.value)
+                    }
+                    required
+                  />
+                </div>
               )}
 
-              <input
-                type="email"
-                placeholder="Email Address"
-                value={email}
-                onChange={(event) =>
-                  setEmail(event.target.value)
-                }
-                required
-              />
-
-              <input
-                type="password"
-                placeholder="Password"
-                value={password}
-                onChange={(event) =>
-                  setPassword(event.target.value)
-                }
-                required
-              />
+              {page === "login" && (
+                <a
+                  href="#forgot-password"
+                  className="forgot-link"
+                  onClick={(event) => {
+                    event.preventDefault();
+                    openPage("forgot-password");
+                  }}
+                >
+                  Forgot password?
+                </a>
+              )}
 
               <button
                 type="submit"
                 disabled={loading}
+                aria-busy={loading}
               >
                 {loading
-                  ? "Please wait..."
+                  ? "Please wait…"
                   : page === "register"
                     ? "Create Account"
                     : "Login"}
@@ -558,8 +758,31 @@ function App() {
                 : "Create an account"}
             </button>
 
-            <button onClick={() => setPage("home")}>
+            <button onClick={() => openPage("home")}>
               Back to Home
+            </button>
+          </section>
+        )}
+
+        {/* Forgot password */}
+        {page === "forgot-password" && (
+          <section>
+            <h2>Reset Your Password</h2>
+
+            <p>
+              Automatic password reset by email isn't available yet.
+              To reset your password, contact the BookNest team from
+              the email address you registered with, and we'll help
+              you set a new one.
+            </p>
+
+            <p>
+              For your security, we will never ask for your current
+              password.
+            </p>
+
+            <button onClick={() => openPage("login")}>
+              Back to Login
             </button>
           </section>
         )}

@@ -9,6 +9,14 @@ const orderSchema = new mongoose.Schema(
       required: true,
     },
 
+    // Readable sequential number shown to customers (e.g. 1001).
+    // Orders placed before this field existed don't have one.
+    orderNumber: {
+      type: Number,
+      unique: true,
+      sparse: true,
+    },
+
     items: [
       {
         book: {
@@ -38,7 +46,7 @@ const orderSchema = new mongoose.Schema(
 
     status: {
       type: String,
-      enum: ["pending", "processing", "shipped", "delivered"],
+      enum: ["pending", "processing", "shipped", "delivered", "cancelled"],
       default: "pending",
     },
   },

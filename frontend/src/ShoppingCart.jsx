@@ -1,5 +1,5 @@
 
-function ShoppingCart({ cartItems = [], onRemoveItem, onUpdateQuantity }) {
+function ShoppingCart({ cartItems = [], onRemoveItem, onUpdateQuantity, onCheckout }) {
   const total = cartItems.reduce(
     (sum, item) => sum + (item.book?.price || 0) * item.quantity,
     0
@@ -39,6 +39,12 @@ function ShoppingCart({ cartItems = [], onRemoveItem, onUpdateQuantity }) {
       )}
 
       <h3>Total: {total} EGP</h3>
+
+      {cartItems.length > 0 && onCheckout && (
+        <button onClick={onCheckout}>
+          Proceed to Checkout
+        </button>
+      )}
     </div>
   )
 }

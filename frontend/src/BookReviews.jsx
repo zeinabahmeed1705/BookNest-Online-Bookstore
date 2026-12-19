@@ -1,14 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import './BookReviews.css'
+import useAutoHide from './useAutoHide'
 
 const API = (import.meta.env.VITE_API_URL || 'http://localhost:3000') + '/api/reviews'
-
-// For display only; ownership is always verified by the backend.
-function currentUserId(token) {
-  try {
-    return JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).userId
-  } catch { return null }
-}
 
 async function request(path, options = {}) {
   const response = await fetch(API + path, options)
@@ -17,7 +11,9 @@ async function request(path, options = {}) {
   return data
 }
 
-export default function BookReviews({ book, token, onBack, onLogin }) {
+// userId is for display only; ownership is always verified by the backend.
+// The session cookie identifies the user on requests.
+export default function BookReviews({ book, isLoggedIn, userId, onBack, onLogin }) {
   const [reviews, setReviews] = useState([])
   const [rating, setRating] = useState(0)
   const [comment, setComment] = useState('')
@@ -27,7 +23,10 @@ export default function BookReviews({ book, token, onBack, onLogin }) {
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [reload, setReload] = useState(0)
-  const userId = currentUserId(token)
+  const [fieldErrors, setFieldErrors] = useState({}) // { rating?, comment? }
+  const ratingRef = useRef(null)
+  const commentRef = useRef(null)
+  useAutoHide(message, () => setMessage(''))
   const ownReview = reviews.find(review => review.userId?._id === userId)
   const average = reviews.length ? (reviews.reduce((sum, r) => sum + r.rating, 0) / reviews.length).toFixed(1) : null
 
@@ -41,17 +40,24 @@ export default function BookReviews({ book, token, onBack, onLogin }) {
     return () => controller.abort()
   }, [book._id, reload])
 
-  function resetForm() { setRating(0); setComment(''); setEditingId(null) }
+  function resetForm() { setRating(0); setComment(''); setEditingId(null); setFieldErrors({}) }
 
   async function submit(event) {
     event.preventDefault()
     setError(''); setMessage('')
-    if (!rating || !comment.trim()) { setError('Choose a rating and enter a comment.'); return }
+    // Show every missing field at once and focus the first one
+    const errors = {}
+    if (!rating) errors.rating = 'Please select a rating'
+    if (!comment.trim()) errors.comment = 'Please enter a comment'
+    setFieldErrors(errors)
+    if (errors.rating) { ratingRef.current?.querySelector('button')?.focus(); return }
+    if (errors.comment) { commentRef.current?.focus(); return }
     setSaving(true)
     try {
       const data = await request(editingId ? '/' + editingId : '', {
         method: editingId ? 'PUT' : 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ bookId: book._id, rating, comment: comment.trim() })
       })
       setReviews(previous => editingId
@@ -66,7 +72,7 @@ export default function BookReviews({ book, token, onBack, onLogin }) {
     if (!window.confirm('Delete your review?')) return
     setError(''); setMessage(''); setSaving(true)
     try {
-      const data = await request('/' + id, { method: 'DELETE', headers: { Authorization: 'Bearer ' + token } })
+      const data = await request('/' + id, { method: 'DELETE', credentials: 'include' })
       setReviews(previous => previous.filter(r => r._id !== id))
       if (editingId === id) resetForm()
       setMessage(data.message)
@@ -92,7 +98,7 @@ export default function BookReviews({ book, token, onBack, onLogin }) {
           </div>
           <p className="review-comment">{review.comment}</p>
           <small>{new Date(review.createdAt).toLocaleDateString()}</small>
-          {token && review.userId?._id === userId && <div className="review-actions">
+          {isLoggedIn && review.userId?._id === userId && <div className="review-actions">
             <button type="button" disabled={saving} onClick={() => {
               setEditingId(review._id); setRating(review.rating); setComment(review.comment)
               setError(''); setMessage('')
@@ -100,19 +106,26 @@ export default function BookReviews({ book, token, onBack, onLogin }) {
             <button type="button" disabled={saving} onClick={() => remove(review._id)}>Delete</button>
           </div>}
         </article>)}
-        {!token ? <p>Please <button type="button" onClick={onLogin}>Login</button> to write a review.</p>
-          : (!ownReview || editingId) ? <form onSubmit={submit}>
+        {!isLoggedIn ? <p>Please <button type="button" onClick={onLogin}>Login</button> to write a review.</p>
+          : (!ownReview || editingId) ? <form onSubmit={submit} noValidate>
             <h3>{editingId ? 'Edit your review' : 'Write a review'}</h3>
-            <div className="rating-picker" role="group" aria-label="Choose a rating">
+            <div className="rating-picker" role="group" aria-label="Choose a rating" ref={ratingRef}
+              aria-describedby={fieldErrors.rating ? 'rating-error' : undefined}>
               {[1, 2, 3, 4, 5].map(value => <button key={value} type="button" disabled={saving}
-                aria-label={value + ' stars'} aria-pressed={rating === value} onClick={() => setRating(value)}>
+                aria-label={value + ' stars'} aria-pressed={rating === value}
+                onClick={() => { setRating(value); setFieldErrors(previous => ({ ...previous, rating: undefined })) }}>
                 {value <= rating ? '★' : '☆'}
               </button>)}
             </div>
+            {fieldErrors.rating && <p id="rating-error" role="alert" className="review-error">{fieldErrors.rating}</p>}
             <label htmlFor="review-comment">Your comment</label>
-            <textarea id="review-comment" value={comment} onChange={e => setComment(e.target.value)}
-              rows={4} maxLength={2000} required disabled={saving} />
-            <button type="submit" disabled={saving || !rating || !comment.trim()}>
+            <textarea id="review-comment" ref={commentRef} value={comment}
+              onChange={e => { setComment(e.target.value); setFieldErrors(previous => ({ ...previous, comment: undefined })) }}
+              rows={4} maxLength={2000} required disabled={saving}
+              aria-invalid={fieldErrors.comment ? 'true' : undefined}
+              aria-describedby={fieldErrors.comment ? 'comment-error' : undefined} />
+            {fieldErrors.comment && <p id="comment-error" role="alert" className="review-error">{fieldErrors.comment}</p>}
+            <button type="submit" disabled={saving}>
               {saving ? 'Saving...' : editingId ? 'Save Changes' : 'Submit Review'}
             </button>
             {editingId && <button type="button" disabled={saving} onClick={resetForm}>Cancel</button>}

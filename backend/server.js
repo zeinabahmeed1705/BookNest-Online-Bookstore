@@ -1,9 +1,11 @@
 const wishlistRoutes = require("./routes/wishlistRoutes");
 const express = require("express");
 const cors = require("cors");
+const cookieParser = require("cookie-parser");
 require("dotenv").config();
 
 const connectDB = require("./db");
+const { getAllowedOrigins } = require("./utils/authCookie");
 
 const authRoutes = require("./routes/authRoutes");
 const bookRoutes = require("./routes/bookRoutes");
@@ -15,8 +17,38 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 
 // Middleware
-app.use(cors());
+const allowedOrigins = getAllowedOrigins();
+
+// Only the frontend may call the API with the session cookie.
+// It can also read the rate-limit headers.
+app.use(
+  cors({
+    origin: allowedOrigins,
+    credentials: true,
+    exposedHeaders: ["Retry-After", "RateLimit", "RateLimit-Policy"],
+  })
+);
+
+// CSRF protection: browsers send the session cookie automatically, so
+// refuse any request that changes data and comes from another website.
+// Browsers always send Origin on these requests; tools like curl don't.
+app.use((req, res, next) => {
+  if (["GET", "HEAD", "OPTIONS"].includes(req.method)) {
+    return next();
+  }
+
+  const origin = req.get("Origin");
+  if (origin && !allowedOrigins.includes(origin)) {
+    return res.status(403).json({
+      message: "This request was blocked for security reasons.",
+    });
+  }
+
+  return next();
+});
+
 app.use(express.json());
+app.use(cookieParser());
 
 // Routes
 app.use("/api/auth", authRoutes);
@@ -53,9 +85,13 @@ app.use((err, req, res, next) => {
   });
 });
 
-// Connect to database and start server
-connectDB().then(() => {
-  app.listen(PORT, () => {
-    console.log(`BookNest backend running on port ${PORT}`);
+// Connect to database and start server (skipped when tests import the app)
+if (require.main === module) {
+  connectDB().then(() => {
+    app.listen(PORT, () => {
+      console.log(`BookNest backend running on port ${PORT}`);
+    });
   });
-});
+}
+
+module.exports = app;

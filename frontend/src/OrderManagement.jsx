@@ -1,26 +1,47 @@
 
 import { useEffect, useState } from "react";
 import "./OrderManagement.css";
+import useAutoHide from "./useAutoHide";
 
 const API_URL = "http://localhost:3000/api/orders";
 
-function OrderManagement({ cartItems = [], token, onOrderPlaced }) {
+// Readable order number; older orders fall back to a short ID code
+const orderLabel = (order) =>
+  order.orderNumber
+    ? `#${order.orderNumber}`
+    : `#${order._id.slice(-6).toUpperCase()}`;
+
+function OrderManagement({
+  cartItems = [],
+  isLoggedIn,
+  onOrderPlaced,
+  onOrderCancelled,
+}) {
   const [orders, setOrders] = useState([]);
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [placing, setPlacing] = useState(false);
+  const [cancellingId, setCancellingId] = useState(null);
 
-  const authToken = token || localStorage.getItem("token");
+  // Success messages disappear after about 4 seconds
+  useAutoHide(message, () => setMessage(""));
+
+  // Copies in the cart
+  const cartCount = cartItems.reduce(
+    (sum, item) => sum + (item.quantity || 0),
+    0
+  );
+
+  // The session cookie identifies the user
+  const authToken = isLoggedIn;
 
   const fetchOrders = async () => {
     if (!authToken) return;
 
     try {
       const response = await fetch(API_URL, {
-        headers: {
-          Authorization: `Bearer ${authToken}`,
-        },
+        credentials: "include",
       });
 
       const data = await response.json();
@@ -56,31 +77,28 @@ function OrderManagement({ cartItems = [], token, onOrderPlaced }) {
     try {
       setPlacing(true);
 
-      const items = cartItems.map((item) => ({
-        book: item.book._id || item.book,
-        quantity: item.quantity,
-      }));
-
+      // The server orders what's in your cart, checking stock as it goes
       const response = await fetch(API_URL, {
         method: "POST",
+        credentials: "include",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${authToken}`,
         },
-        body: JSON.stringify({ items }),
+        body: JSON.stringify({}),
       });
 
       const data = await response.json();
 
       if (!response.ok) {
-        throw new Error(data.message);
+        throw new Error(data.message || "Could not place your order.");
       }
 
-      setMessage("Order placed successfully!");
+      setMessage(`Order ${orderLabel(data)} placed successfully!`);
       await fetchOrders();
 
+      // Refresh the cart count and book stock
       if (onOrderPlaced) {
-        onOrderPlaced();
+        await onOrderPlaced();
       }
     } catch (err) {
       setError(err.message);
@@ -89,14 +107,53 @@ function OrderManagement({ cartItems = [], token, onOrderPlaced }) {
     }
   };
 
+  // Cancel a pending order; the server puts the stock back
+  const cancelOrder = async (order) => {
+    if (!window.confirm(`Cancel order ${orderLabel(order)}?`)) {
+      return;
+    }
+
+    setError("");
+    setMessage("");
+    setCancellingId(order._id);
+
+    try {
+      const response = await fetch(`${API_URL}/${order._id}/cancel`, {
+        method: "POST",
+        credentials: "include",
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.message || "Could not cancel the order.");
+      }
+
+      setOrders((previous) =>
+        previous.map((item) => (item._id === data._id ? data : item))
+      );
+      setSelectedOrder((previous) =>
+        previous && previous._id === data._id ? data : previous
+      );
+      setMessage(`Order ${orderLabel(data)} cancelled.`);
+
+      if (onOrderCancelled) {
+        await onOrderCancelled();
+      }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setCancellingId(null);
+    }
+  };
+
   const viewOrderDetails = async (id) => {
     try {
       setError("");
+      setMessage("");
 
       const response = await fetch(`${API_URL}/${id}`, {
-        headers: {
-          Authorization: `Bearer ${authToken}`,
-        },
+        credentials: "include",
       });
 
       const data = await response.json();
@@ -116,11 +173,11 @@ function OrderManagement({ cartItems = [], token, onOrderPlaced }) {
       <h2>Order Management</h2>
 
       {message && (
-        <p className="order-success">{message}</p>
+        <p role="status" className="order-success">{message}</p>
       )}
 
       {error && (
-        <p className="order-error">{error}</p>
+        <p role="alert" className="order-error">{error}</p>
       )}
 
       {!authToken && (
@@ -130,7 +187,11 @@ function OrderManagement({ cartItems = [], token, onOrderPlaced }) {
       <div className="order-checkout">
         <h3>Place an Order</h3>
 
-        <p>Books in cart: {cartItems.length}</p>
+        <p>Books in cart: {cartCount}</p>
+
+        {cartItems.length === 0 && (
+          <p>Your cart is empty. Add some books before ordering.</p>
+        )}
 
         <button
           onClick={placeOrder}
@@ -147,7 +208,7 @@ function OrderManagement({ cartItems = [], token, onOrderPlaced }) {
       ) : (
         orders.map((order) => (
           <div className="order-card" key={order._id}>
-            <h4>Order #{order._id.slice(-6)}</h4>
+            <h4>Order {orderLabel(order)}</h4>
 
             <p>
               Date:{" "}
@@ -166,6 +227,18 @@ function OrderManagement({ cartItems = [], token, onOrderPlaced }) {
             <button onClick={() => viewOrderDetails(order._id)}>
               View Details
             </button>
+
+            {order.status === "pending" && (
+              <button
+                className="order-cancel"
+                onClick={() => cancelOrder(order)}
+                disabled={cancellingId === order._id}
+              >
+                {cancellingId === order._id
+                  ? "Cancelling…"
+                  : "Cancel Order"}
+              </button>
+            )}
           </div>
         ))
       )}
@@ -174,7 +247,7 @@ function OrderManagement({ cartItems = [], token, onOrderPlaced }) {
         <div className="order-details">
           <h3>Order Details</h3>
 
-          <p>Order ID: {selectedOrder._id}</p>
+          <p>Order number: {orderLabel(selectedOrder)}</p>
 
           <p>
             Date:{" "}

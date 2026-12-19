@@ -81,3 +81,22 @@
   color: red;
   font-weight: bold;
 }
+
+.order-status.cancelled {
+  background-color: #f1f1f1;
+  color: #555555;
+}
+
+.order-card button + button {
+  margin-left: 10px;
+}
+
+.order-management button.order-cancel {
+  background-color: #ffffff;
+  color: #a12a1f;
+  border: 1px solid #a12a1f;
+}
+
+.order-management button.order-cancel:hover {
+  background-color: #fbeeed;
+}

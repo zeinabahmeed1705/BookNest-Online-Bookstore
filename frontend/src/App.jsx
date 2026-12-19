@@ -1,5 +1,5 @@
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import "./App.css";
 
 import ShoppingCart from "./ShoppingCart";
@@ -7,6 +7,7 @@ import BookReviews from "./BookReviews";
 import BookManagement from "./BookManagement.jsx";
 import OrderManagement from "./OrderManagement.jsx";
 import Wishlist from "./Wishlist";
+import useAutoHide from "./useAutoHide";
 
 // Limits that match the backend's registration rules
 const NAME_MAX_LENGTH = 60;
@@ -16,6 +17,90 @@ const PASSWORD_MAX_LENGTH = 72;
 const PASSWORD_RULE_MESSAGE =
   "Password must be 8–72 characters and include letters and numbers";
 
+const isValidEmail = (value) =>
+  /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+
+// Order used to pick the first invalid field to focus
+const AUTH_FIELDS = ["name", "email", "password", "confirmPassword"];
+
+// Seconds to wait after a 429, from the Retry-After header or the body
+const getRetryAfterSeconds = (response, data) => {
+  const header = Number(response.headers.get("Retry-After"));
+  if (Number.isFinite(header) && header > 0) return header;
+
+  const fromBody = Number(data?.retryAfter);
+  if (Number.isFinite(fromBody) && fromBody > 0) return fromBody;
+
+  return 15 * 60;
+};
+
+// A reset link looks like http://localhost:5173/?reset-token=...
+// Read the token once and remove it from the address bar, so it doesn't
+// stay in the browser history.
+const RESET_TOKEN_FROM_URL = (() => {
+  const params = new URLSearchParams(window.location.search);
+  const token = params.get("reset-token") || "";
+
+  if (token) {
+    params.delete("reset-token");
+    const query = params.toString();
+    window.history.replaceState(
+      null,
+      "",
+      window.location.pathname + (query ? `?${query}` : "")
+    );
+  }
+
+  return token;
+})();
+
+// Pages that use the shared account form
+const AUTH_PAGES = [
+  "login",
+  "register",
+  "forgot-password",
+  "reset-password",
+];
+
+// API endpoint and request body for each account form
+const AUTH_REQUESTS = {
+  login: ({ email, password }) => ({ email, password }),
+  register: ({ name, email, password }) => ({ name, email, password }),
+  "forgot-password": ({ email }) => ({ email }),
+  "reset-password": ({ resetToken, password }) => ({
+    token: resetToken,
+    password,
+  }),
+};
+
+// Sort options for the Books page
+const BOOK_SORTS = {
+  newest: { label: "Newest", compare: () => 0 }, // API order
+  "title-asc": {
+    label: "Title (A–Z)",
+    compare: (a, b) => a.title.localeCompare(b.title),
+  },
+  "title-desc": {
+    label: "Title (Z–A)",
+    compare: (a, b) => b.title.localeCompare(a.title),
+  },
+  "price-asc": {
+    label: "Price (low to high)",
+    compare: (a, b) => a.price - b.price,
+  },
+  "price-desc": {
+    label: "Price (high to low)",
+    compare: (a, b) => b.price - a.price,
+  },
+};
+
+// "4:05" style countdown
+const formatWait = (seconds) => {
+  const minutes = Math.floor(seconds / 60);
+  const rest = String(seconds % 60).padStart(2, "0");
+  return `${minutes}:${rest}`;
+};
+
 const isValidPassword = (value) =>
   value.length >= PASSWORD_MIN_LENGTH &&
   value.length <= PASSWORD_MAX_LENGTH &&
@@ -23,7 +108,10 @@ const isValidPassword = (value) =>
   /\d/.test(value);
 
 function App() {
-  const [page, setPage] = useState("home");
+  const [page, setPage] = useState(
+    RESET_TOKEN_FROM_URL ? "reset-password" : "home"
+  );
+  const [resetToken, setResetToken] = useState(RESET_TOKEN_FROM_URL);
 
   const [user, setUser] = useState(null);
 
@@ -33,6 +121,20 @@ function App() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
 
+  // Login/register form errors
+  const [formErrors, setFormErrors] = useState([]); // [{ field?, message }]
+  const [invalidFields, setInvalidFields] = useState([]);
+  const [errorCount, setErrorCount] = useState(0);
+  const [lockout, setLockout] = useState(null); // { page, until }
+  const [now, setNow] = useState(() => Date.now());
+
+  const fieldRefs = {
+    name: useRef(null),
+    email: useRef(null),
+    password: useRef(null),
+    confirmPassword: useRef(null),
+  };
+
   const [messageText, setMessageText] = useState("");
   const [messageType, setMessageType] = useState("");
   const [loading, setLoading] = useState(false);
@@ -41,7 +143,19 @@ function App() {
   const [selectedBook, setSelectedBook] = useState(null);
   const [cartItems, setCartItems] = useState([]);
 
-  const token = sessionStorage.getItem("token");
+  // Books page search and sort
+  const [searchTerm, setSearchTerm] = useState("");
+  const [sortBy, setSortBy] = useState("newest");
+
+  // Average ratings for the book details page, by book id
+  const [ratings, setRatings] = useState({});
+
+  // Whether the confirm-password field has been typed in
+  const [confirmTouched, setConfirmTouched] = useState(false);
+
+  // The session token is in an httpOnly cookie the page can't read;
+  // we're logged in when the server has told us who the user is.
+  const isLoggedIn = Boolean(user);
 
   // Show a message; type is "error", "success", or "" for neutral
   const message = messageText;
@@ -50,14 +164,200 @@ function App() {
     setMessageType(type);
   };
 
+  // Success and info messages disappear after about 4 seconds;
+  // errors stay until the next action or page change
+  useAutoHide(messageType === "error" ? "" : messageText, () =>
+    setMessage("")
+  );
+
+  // Copies in the cart (not different books)
+  const cartCount = cartItems.reduce(
+    (sum, item) => sum + (item.quantity || 0),
+    0
+  );
+
+  // Books matching the search, in the chosen order
+  const search = searchTerm.trim().toLowerCase();
+  const visibleBooks = books
+    .filter(
+      (book) =>
+        !search ||
+        book.title?.toLowerCase().includes(search) ||
+        book.author?.toLowerCase().includes(search)
+    )
+    .sort(BOOK_SORTS[sortBy].compare);
+
+  // The book on the details page, with the latest stock
+  const detailsBook =
+    books.find((book) => book._id === selectedBook?._id) || selectedBook;
+
+  // Live check while typing in "Confirm password"
+  const showMismatch =
+    confirmTouched &&
+    confirmPassword.length > 0 &&
+    password !== confirmPassword;
+
   // Reset login and registration forms
   const resetForm = () => {
     setName("");
     setEmail("");
     setPassword("");
     setConfirmPassword("");
+    setConfirmTouched(false);
     setShowPassword(false);
     setMessage("");
+    setFormErrors([]);
+    setInvalidFields([]);
+  };
+
+  // Show form errors, mark the fields at fault, and focus the first one.
+  // extraFields: fields at fault for an error that isn't about one field
+  const showFormErrors = (errors, extraFields = []) => {
+    const fields = errors
+      .map((error) => error.field)
+      .filter(Boolean)
+      .concat(extraFields);
+
+    setFormErrors(errors);
+    setInvalidFields([...new Set(fields)]);
+    setErrorCount((count) => count + 1);
+  };
+
+  const showFormError = (text, fields = []) =>
+    showFormErrors([{ message: text }], fields);
+
+  // id of the element that shows an error
+  const errorId = (error) =>
+    error.field ? `auth-error-${error.field}` : "auth-form-error";
+
+  // Focus the first invalid field after a failed submit
+  useEffect(() => {
+    if (errorCount === 0) return;
+
+    const firstInvalid = AUTH_FIELDS.find(
+      (field) =>
+        invalidFields.includes(field) && fieldRefs[field].current
+    );
+
+    if (firstInvalid) {
+      fieldRefs[firstInvalid].current.focus();
+    }
+    // Runs once per failed submit
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [errorCount]);
+
+  // Tick the "try again in" countdown while locked out
+  useEffect(() => {
+    if (!lockout) return;
+
+    const timer = setInterval(() => {
+      const current = Date.now();
+      setNow(current);
+
+      if (current >= lockout.until) {
+        setLockout(null);
+        setFormErrors([]);
+      }
+    }, 1000);
+
+    return () => clearInterval(timer);
+  }, [lockout]);
+
+  const lockoutSeconds =
+    lockout && lockout.page === page
+      ? Math.max(0, Math.ceil((lockout.until - now) / 1000))
+      : 0;
+
+  // Update a field and clear its error state
+  const updateField = (setter, field) => (event) => {
+    setter(event.target.value);
+
+    if (invalidFields.includes(field)) {
+      setInvalidFields((fields) =>
+        fields.filter((item) => item !== field)
+      );
+    }
+  };
+
+  // Accessibility props for a form field
+  const fieldA11y = (field, extraDescribedBy) => {
+    const isInvalid = invalidFields.includes(field);
+    const ownError = formErrors.find((error) => error.field === field);
+    const describedBy = [
+      extraDescribedBy,
+      ownError
+        ? errorId(ownError)
+        : isInvalid && formErrors.length > 0
+          ? "auth-form-error"
+          : null,
+    ]
+      .filter(Boolean)
+      .join(" ");
+
+    return {
+      ref: fieldRefs[field],
+      "aria-invalid": isInvalid ? "true" : undefined,
+      "aria-describedby": describedBy || undefined,
+    };
+  };
+
+  // Check the form before sending and show every problem at once;
+  // returns true when it can be sent
+  const validateAuthForm = () => {
+    const errors = [];
+    const asks = (field) =>
+      ({
+        name: page === "register",
+        email: page !== "reset-password",
+        password: page !== "forgot-password",
+        confirmPassword:
+          page === "register" || page === "reset-password",
+      })[field];
+    const isNewPassword =
+      page === "register" || page === "reset-password";
+
+    if (asks("name") && !name.trim()) {
+      errors.push({ field: "name", message: "Please enter your name" });
+    }
+
+    if (asks("email")) {
+      if (page === "login" && !email.trim()) {
+        errors.push({
+          field: "email",
+          message: "Please enter your email address",
+        });
+      } else if (page !== "login" && !isValidEmail(email)) {
+        errors.push({
+          field: "email",
+          message: "Please enter a valid email address",
+        });
+      }
+    }
+
+    if (asks("password")) {
+      if (isNewPassword && !isValidPassword(password)) {
+        errors.push({ field: "password", message: PASSWORD_RULE_MESSAGE });
+      } else if (!password) {
+        errors.push({
+          field: "password",
+          message: "Please enter your password",
+        });
+      }
+    }
+
+    if (asks("confirmPassword") && password !== confirmPassword) {
+      errors.push({
+        field: "confirmPassword",
+        message: "Passwords do not match",
+      });
+    }
+
+    if (errors.length > 0) {
+      showFormErrors(errors);
+      return false;
+    }
+
+    return true;
   };
 
   // Load books
@@ -81,80 +381,103 @@ function App() {
 
   // Load shopping cart
   const loadCart = async () => {
-    const currentToken = sessionStorage.getItem("token");
-
-    if (!currentToken) {
-      setCartItems([]);
-      return;
-    }
-
     try {
       const response = await fetch(
         "http://localhost:3000/api/cart",
         {
-          headers: {
-            Authorization: `Bearer ${currentToken}`,
-          },
+          credentials: "include",
         }
       );
 
       const data = await response.json();
 
-      if (response.ok) {
-        setCartItems(data.items || []);
-      }
+      // 401: not logged in, or the session has expired
+      setCartItems(response.ok ? data.items || [] : []);
     } catch (error) {
       console.error("Could not load cart:", error);
     }
   };
 
 useEffect(() => {
-  if (page === "books") {
+  if (page === "books" || page === "book-details") {
     loadBooks();
   }
 }, [page]);
 
+  // Average rating for the book details page
   useEffect(() => {
-    if (token) {
+    if (page !== "book-details" || !selectedBook) return;
+
+    const bookId = selectedBook._id;
+    fetch(`http://localhost:3000/api/reviews/book/${bookId}`)
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data) => {
+        if (data) {
+          setRatings((previous) => ({
+            ...previous,
+            [bookId]: {
+              average: data.averageRating,
+              count: data.count,
+            },
+          }));
+        }
+      })
+      .catch(() => {});
+  }, [page, selectedBook]);
+
+  // After an order is placed or cancelled: refresh the cart and stock
+  const refreshAfterOrder = async () => {
+    await Promise.all([loadCart(), loadBooks()]);
+  };
+
+  useEffect(() => {
+    if (isLoggedIn) {
       loadCart();
     } else {
       setCartItems([]);
     }
-  }, [page]);
+  }, [page, isLoggedIn]);
 
-  // Register and login
+  // On load, ask the server who is logged in (from the session cookie)
+  useEffect(() => {
+    // Tokens from before the switch to cookies are no longer used
+    sessionStorage.removeItem("token");
+
+    fetch("http://localhost:3000/api/auth/me", {
+      credentials: "include",
+    })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data) => setUser(data?.user || null))
+      .catch(() => setUser(null));
+  }, []);
+
+  // Login, register, forgot password and reset password
   const handleSubmit = async (event) => {
     event.preventDefault();
 
     setMessage("");
+    setFormErrors([]);
+    setInvalidFields([]);
 
-    if (page === "register") {
-      if (!isValidPassword(password)) {
-        setMessage(PASSWORD_RULE_MESSAGE, "error");
-        return;
-      }
-
-      if (password !== confirmPassword) {
-        setMessage("Passwords do not match", "error");
-        return;
-      }
-    }
+    if (lockoutSeconds > 0) return;
+    if (!validateAuthForm()) return;
 
     setLoading(true);
 
-    const endpoint =
-      page === "register" ? "register" : "login";
-
-    const body =
-      page === "register"
-        ? { name, email, password }
-        : { email, password };
+    const endpoint = page;
+    const body = AUTH_REQUESTS[page]({
+      name,
+      email,
+      password,
+      resetToken,
+    });
 
     try {
       const response = await fetch(
         `http://localhost:3000/api/auth/${endpoint}`,
         {
           method: "POST",
+          credentials: "include", // lets the browser store the session cookie
           headers: {
             "Content-Type": "application/json",
           },
@@ -162,25 +485,86 @@ useEffect(() => {
         }
       );
 
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
 
       if (!response.ok) {
-        setMessage(
-          data.message || "Something went wrong. Please try again.",
-          "error"
+        // After a failed login, clear the password but keep the email
+        if (page === "login") {
+          setPassword("");
+        }
+
+        if (response.status === 429) {
+          const seconds = getRetryAfterSeconds(response, data);
+          const minutes = Math.ceil(seconds / 60);
+          const reason =
+            page === "login"
+              ? "Too many failed login attempts."
+              : "Too many attempts.";
+
+          setNow(Date.now());
+          setLockout({ page, until: Date.now() + seconds * 1000 });
+          showFormError(
+            `${reason} Please try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`
+          );
+          return;
+        }
+
+        // Several field errors from the server
+        if (Array.isArray(data.errors) && data.errors.length > 0) {
+          showFormErrors(data.errors);
+          return;
+        }
+
+        const fields =
+          page === "login" && response.status === 401
+            ? ["email", "password"]
+            : [];
+        const message =
+          data.message || "Something went wrong. Please try again.";
+
+        showFormErrors(
+          [data.field ? { field: data.field, message } : { message }],
+          fields
         );
         return;
       }
 
-      if (data.token) {
-        sessionStorage.setItem("token", data.token);
+      // Reset link sent (or not, if the email is unknown: same message)
+      if (page === "forgot-password") {
+        setMessage(data.message || "Check your email.", "success");
+        return;
+      }
+
+      // New password saved: the link is used up
+      if (page === "reset-password") {
+        setResetToken("");
+        setPassword("");
+        setConfirmPassword("");
+        setShowPassword(false);
+        setPage("login");
+        setMessage(data.message || "Please log in.", "success");
+        return;
+      }
+
+      setPassword("");
+      setConfirmPassword("");
+      setShowPassword(false);
+
+      // Registration without a session: the server is hiding whether the
+      // email was already taken, so send the user to log in
+      if (page === "register" && !data.user) {
+        setName("");
+        setPage("login");
+        setMessage(data.message || "Please log in.", "success");
+        return;
+      }
+
+      // The server set the session cookie; remember who logged in
+      if (data.user) {
         setUser(data.user);
       }
 
       setMessage(data.message || "Success!", "success");
-      setPassword("");
-      setConfirmPassword("");
-      setShowPassword(false);
 
       if (page === "register") {
         setPage("books");
@@ -190,9 +574,8 @@ useEffect(() => {
         await loadCart();
       }
     } catch {
-      setMessage(
-        "Could not connect to the server. Please try again.",
-        "error"
+      showFormError(
+        "Could not connect to the server. Please try again."
       );
     } finally {
       setLoading(false);
@@ -207,9 +590,8 @@ useEffect(() => {
 
   // Add a book to the shopping cart
   const addToCart = async (bookId) => {
-    const currentToken = sessionStorage.getItem("token");
-
-    if (!currentToken) {
+    setMessage("");
+    if (!user) {
       setMessage(
         "Please login first to add books to your cart."
       );
@@ -222,9 +604,9 @@ useEffect(() => {
         "http://localhost:3000/api/cart/add",
         {
           method: "POST",
+          credentials: "include",
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${currentToken}`,
           },
           body: JSON.stringify({
             bookId,
@@ -249,9 +631,8 @@ useEffect(() => {
 
   // Add a book to the wishlist
   const addToWishlist = async (bookId) => {
-    const currentToken = sessionStorage.getItem("token");
-
-    if (!currentToken) {
+    setMessage("");
+    if (!user) {
       setMessage("Please login first to use your wishlist.");
       setPage("login");
       return;
@@ -262,9 +643,9 @@ useEffect(() => {
         "http://localhost:3000/api/wishlist",
         {
           method: "POST",
+          credentials: "include",
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${currentToken}`,
           },
           body: JSON.stringify({ bookId }),
         }
@@ -287,16 +668,15 @@ useEffect(() => {
 
   // Update cart quantity
   const updateQuantity = async (bookId, quantity) => {
-    const currentToken = sessionStorage.getItem("token");
-
+    setMessage("");
     try {
       const response = await fetch(
         `http://localhost:3000/api/cart/${bookId}`,
         {
           method: "PUT",
+          credentials: "include",
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${currentToken}`,
           },
           body: JSON.stringify({ quantity }),
         }
@@ -318,16 +698,13 @@ useEffect(() => {
 
   // Remove item from cart
   const removeFromCart = async (bookId) => {
-    const currentToken = sessionStorage.getItem("token");
-
+    setMessage("");
     try {
       const response = await fetch(
         `http://localhost:3000/api/cart/${bookId}`,
         {
           method: "DELETE",
-          headers: {
-            Authorization: `Bearer ${currentToken}`,
-          },
+          credentials: "include",
         }
       );
 
@@ -347,8 +724,17 @@ useEffect(() => {
 
   // Logout
 
-// Logout
-const logout = () => {
+// Logout: the server clears the session cookie
+const logout = async () => {
+  try {
+    await fetch("http://localhost:3000/api/auth/logout", {
+      method: "POST",
+      credentials: "include",
+    });
+  } catch (error) {
+    console.error("Could not reach the server to log out:", error);
+  }
+
   sessionStorage.removeItem("token");
   localStorage.removeItem("token");
   localStorage.removeItem("user");
@@ -394,10 +780,10 @@ const logout = () => {
           )}
 
           <button onClick={() => openPage("cart")}>
-            Shopping Cart ({cartItems.length})
+            Shopping Cart ({cartCount})
           </button>
 
-          {token && (
+          {isLoggedIn && (
             <>
               <button onClick={() => openPage("wishlist")}>
                 My Wishlist
@@ -409,7 +795,7 @@ const logout = () => {
             </>
           )}
 
-          {token ? (
+          {isLoggedIn ? (
             <button onClick={logout}>
               Logout
             </button>
@@ -464,13 +850,47 @@ const logout = () => {
 
         {/* Book Catalog */}
         {page === "books" && (
-          <section>
+          <section className="book-catalog">
             <h2>Available Books</h2>
+
+            <div className="book-filters">
+              <div className="form-field">
+                <label htmlFor="book-search">
+                  Search by title or author
+                </label>
+                <input
+                  id="book-search"
+                  type="search"
+                  value={searchTerm}
+                  placeholder="e.g. Austen"
+                  onChange={(event) =>
+                    setSearchTerm(event.target.value)
+                  }
+                />
+              </div>
+
+              <div className="form-field">
+                <label htmlFor="book-sort">Sort by</label>
+                <select
+                  id="book-sort"
+                  value={sortBy}
+                  onChange={(event) => setSortBy(event.target.value)}
+                >
+                  {Object.entries(BOOK_SORTS).map(([value, sort]) => (
+                    <option key={value} value={value}>
+                      {sort.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
 
             {books.length === 0 ? (
               <p>No books available yet.</p>
+            ) : visibleBooks.length === 0 ? (
+              <p role="status">No books match “{searchTerm.trim()}”.</p>
             ) : (
-              books.map((book) => (
+              visibleBooks.map((book) => (
                 <div key={book._id}>
                   <h3>{book.title}</h3>
 
@@ -478,7 +898,22 @@ const logout = () => {
 
                   <p>Price: {book.price} EGP</p>
 
-                  <p>Stock: {book.stock}</p>
+                  <p>
+                    {book.stock < 1 ? (
+                      <strong className="out-of-stock">Out of stock</strong>
+                    ) : (
+                      <>Stock: {book.stock}</>
+                    )}
+                  </p>
+
+                  <button
+                    onClick={() => {
+                      setSelectedBook(book);
+                      openPage("book-details");
+                    }}
+                  >
+                    View Details
+                  </button>
 
                   <button
                     onClick={() => addToCart(book._id)}
@@ -509,6 +944,78 @@ const logout = () => {
           </section>
         )}
 
+        {/* Book Details */}
+        {page === "book-details" && detailsBook && (
+          <section className="book-details">
+            <h2>{detailsBook.title}</h2>
+
+            <p>By {detailsBook.author}</p>
+
+            {detailsBook.image && (
+              <img
+                src={detailsBook.image}
+                alt={`Cover of ${detailsBook.title}`}
+                className="book-details-cover"
+              />
+            )}
+
+            <dl className="book-details-facts">
+              <dt>Price</dt>
+              <dd>{detailsBook.price} EGP</dd>
+
+              <dt>Stock</dt>
+              <dd>
+                {detailsBook.stock < 1 ? (
+                  <strong className="out-of-stock">Out of stock</strong>
+                ) : (
+                  `${detailsBook.stock} available`
+                )}
+              </dd>
+
+              {detailsBook.category && (
+                <>
+                  <dt>Category</dt>
+                  <dd>{detailsBook.category}</dd>
+                </>
+              )}
+
+              <dt>Average rating</dt>
+              <dd>
+                {!ratings[detailsBook._id]
+                  ? "Loading…"
+                  : ratings[detailsBook._id].count === 0
+                    ? "No ratings yet"
+                    : `${ratings[detailsBook._id].average.toFixed(1)} / 5 (${ratings[detailsBook._id].count} ${ratings[detailsBook._id].count === 1 ? "review" : "reviews"})`}
+              </dd>
+            </dl>
+
+            {detailsBook.description && (
+              <p className="book-details-description">
+                {detailsBook.description}
+              </p>
+            )}
+
+            <button
+              onClick={() => addToCart(detailsBook._id)}
+              disabled={detailsBook.stock < 1}
+            >
+              {detailsBook.stock < 1 ? "Out of Stock" : "Add to Cart"}
+            </button>
+
+            <button onClick={() => addToWishlist(detailsBook._id)}>
+              ❤️ Add to Wishlist
+            </button>
+
+            <button onClick={() => setPage("reviews")}>
+              Reviews &amp; Ratings
+            </button>
+
+            <button onClick={() => openPage("books")}>
+              Back to Books
+            </button>
+          </section>
+        )}
+
         {/* Public Add Book Page */}
         {page === "add-book" && (
           <BookManagement isAdmin={false} />
@@ -522,7 +1029,7 @@ const logout = () => {
 
               <BookManagement
                 isAdmin={true}
-                token={token}
+                isLoggedIn={isLoggedIn}
               />
             </section>
           ) : (
@@ -537,9 +1044,10 @@ const logout = () => {
 
         {/* Wishlist */}
         {page === "wishlist" && (
-          token ? (
+          isLoggedIn ? (
             <Wishlist
-              token={token}
+              isLoggedIn={isLoggedIn}
+              onCartChanged={loadCart}
               onBack={() => openPage("books")}
             />
           ) : (
@@ -558,7 +1066,8 @@ const logout = () => {
           <BookReviews
             key={selectedBook._id}
             book={selectedBook}
-            token={token}
+            isLoggedIn={isLoggedIn}
+            userId={user?.id}
             onBack={() => openPage("books")}
             onLogin={() => openPage("login")}
           />
@@ -566,11 +1075,12 @@ const logout = () => {
 
         {/* Shopping Cart */}
         {page === "cart" && (
-          token ? (
+          isLoggedIn ? (
             <ShoppingCart
               cartItems={cartItems}
               onRemoveItem={removeFromCart}
               onUpdateQuantity={updateQuantity}
+              onCheckout={() => openPage("orders")}
             />
           ) : (
             <section>
@@ -587,11 +1097,12 @@ const logout = () => {
 
         {/* Order Management */}
         {page === "orders" && (
-          token ? (
+          isLoggedIn ? (
             <OrderManagement
               cartItems={cartItems}
-              token={token}
-              onOrderPlaced={loadCart}
+              isLoggedIn={isLoggedIn}
+              onOrderPlaced={refreshAfterOrder}
+              onOrderCancelled={refreshAfterOrder}
             />
           ) : (
             <section>
@@ -604,16 +1115,63 @@ const logout = () => {
           )
         )}
 
-        {/* Login and Registration */}
-        {(page === "login" || page === "register") && (
+        {/* Login, registration, forgot and reset password */}
+        {AUTH_PAGES.includes(page) && (
           <section>
             <h2>
-              {page === "register"
-                ? "Create Your Account"
-                : "Welcome Back"}
+              {
+                {
+                  login: "Welcome Back",
+                  register: "Create Your Account",
+                  "forgot-password": "Reset Your Password",
+                  "reset-password": "Choose a New Password",
+                }[page]
+              }
             </h2>
 
-            <form onSubmit={handleSubmit}>
+            {page === "forgot-password" && (
+              <p>
+                Enter the email address you registered with and we'll
+                send you a link to choose a new password.
+              </p>
+            )}
+
+            {page === "reset-password" && !resetToken && (
+              <p>
+                This page needs the link from your reset email. Request
+                a new link below if yours has expired.
+              </p>
+            )}
+
+            <form onSubmit={handleSubmit} noValidate>
+              {formErrors.length > 0 && (
+                <div
+                  key={errorCount}
+                  role="alert"
+                  className="form-message error-message"
+                >
+                  {formErrors.length === 1 ? (
+                    <p id={errorId(formErrors[0])}>
+                      {formErrors[0].message}
+                    </p>
+                  ) : (
+                    <>
+                      <p>Please fix these problems:</p>
+                      <ul>
+                        {formErrors.map((error) => (
+                          <li
+                            key={errorId(error)}
+                            id={errorId(error)}
+                          >
+                            {error.message}
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
+                </div>
+              )}
+
               {page === "register" && (
                 <div className="form-field">
                   <label htmlFor="auth-name">Full name</label>
@@ -625,81 +1183,84 @@ const logout = () => {
                     placeholder="Full Name"
                     value={name}
                     maxLength={NAME_MAX_LENGTH}
-                    onChange={(event) =>
-                      setName(event.target.value)
-                    }
+                    onChange={updateField(setName, "name")}
                     required
+                    {...fieldA11y("name")}
                   />
                 </div>
               )}
 
-              <div className="form-field">
-                <label htmlFor="auth-email">Email address</label>
-                <input
-                  id="auth-email"
-                  name="email"
-                  type="email"
-                  autoComplete="email"
-                  placeholder="Email Address"
-                  value={email}
-                  maxLength={EMAIL_MAX_LENGTH}
-                  onChange={(event) =>
-                    setEmail(event.target.value)
-                  }
-                  required
-                />
-              </div>
-
-              <div className="form-field">
-                <label htmlFor="auth-password">Password</label>
-                <div className="password-row">
+              {page !== "reset-password" && (
+                <div className="form-field">
+                  <label htmlFor="auth-email">Email address</label>
                   <input
-                    id="auth-password"
-                    name="password"
-                    type={showPassword ? "text" : "password"}
-                    autoComplete={
-                      page === "register"
-                        ? "new-password"
-                        : "current-password"
-                    }
-                    placeholder="Password"
-                    value={password}
-                    minLength={
-                      page === "register"
-                        ? PASSWORD_MIN_LENGTH
-                        : undefined
-                    }
-                    maxLength={PASSWORD_MAX_LENGTH}
-                    aria-describedby={
-                      page === "register" ? "password-hint" : undefined
-                    }
-                    onChange={(event) =>
-                      setPassword(event.target.value)
-                    }
+                    id="auth-email"
+                    name="email"
+                    type="email"
+                    autoComplete="email"
+                    placeholder="Email Address"
+                    value={email}
+                    maxLength={EMAIL_MAX_LENGTH}
+                    onChange={updateField(setEmail, "email")}
                     required
+                    {...fieldA11y("email")}
                   />
-                  <button
-                    type="button"
-                    className="password-toggle"
-                    aria-controls="auth-password"
-                    aria-pressed={showPassword}
-                    aria-label={
-                      showPassword ? "Hide password" : "Show password"
-                    }
-                    onClick={() => setShowPassword((shown) => !shown)}
-                  >
-                    {showPassword ? "Hide" : "Show"}
-                  </button>
                 </div>
-                {page === "register" && (
-                  <p id="password-hint" className="field-hint">
-                    8–72 characters, with at least one letter and one
-                    number.
-                  </p>
-                )}
-              </div>
+              )}
 
-              {page === "register" && (
+              {page !== "forgot-password" && (
+                <div className="form-field">
+                  <label htmlFor="auth-password">
+                    {page === "reset-password" ? "New password" : "Password"}
+                  </label>
+                  <div className="password-row">
+                    <input
+                      id="auth-password"
+                      name="password"
+                      type={showPassword ? "text" : "password"}
+                      autoComplete={
+                        page === "login"
+                          ? "current-password"
+                          : "new-password"
+                      }
+                      placeholder="Password"
+                      value={password}
+                      minLength={
+                        page === "login"
+                          ? undefined
+                          : PASSWORD_MIN_LENGTH
+                      }
+                      maxLength={PASSWORD_MAX_LENGTH}
+                      onChange={updateField(setPassword, "password")}
+                      required
+                      {...fieldA11y(
+                        "password",
+                        page === "login" ? undefined : "password-hint"
+                      )}
+                    />
+                    <button
+                      type="button"
+                      className="password-toggle"
+                      aria-controls="auth-password"
+                      aria-pressed={showPassword}
+                      aria-label={
+                        showPassword ? "Hide password" : "Show password"
+                      }
+                      onClick={() => setShowPassword((shown) => !shown)}
+                    >
+                      {showPassword ? "Hide" : "Show"}
+                    </button>
+                  </div>
+                  {page !== "login" && (
+                    <p id="password-hint" className="field-hint">
+                      8–72 characters, with at least one letter and one
+                      number.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {(page === "register" || page === "reset-password") && (
                 <div className="form-field">
                   <label htmlFor="auth-confirm-password">
                     Confirm password
@@ -712,11 +1273,32 @@ const logout = () => {
                     placeholder="Confirm Password"
                     value={confirmPassword}
                     maxLength={PASSWORD_MAX_LENGTH}
-                    onChange={(event) =>
-                      setConfirmPassword(event.target.value)
-                    }
+                    onChange={(event) => {
+                      setConfirmTouched(true);
+                      updateField(
+                        setConfirmPassword,
+                        "confirmPassword"
+                      )(event);
+                    }}
                     required
+                    {...fieldA11y(
+                      "confirmPassword",
+                      showMismatch ? "confirm-password-match" : undefined
+                    )}
+                    aria-invalid={
+                      showMismatch ||
+                      invalidFields.includes("confirmPassword")
+                        ? "true"
+                        : undefined
+                    }
                   />
+                  <p
+                    id="confirm-password-match"
+                    className="field-error"
+                    aria-live="polite"
+                  >
+                    {showMismatch ? "Passwords do not match" : ""}
+                  </p>
                 </div>
               )}
 
@@ -735,28 +1317,49 @@ const logout = () => {
 
               <button
                 type="submit"
-                disabled={loading}
+                disabled={
+                  loading ||
+                  lockoutSeconds > 0 ||
+                  (page === "reset-password" && !resetToken)
+                }
                 aria-busy={loading}
               >
                 {loading
                   ? "Please wait…"
-                  : page === "register"
-                    ? "Create Account"
-                    : "Login"}
+                  : lockoutSeconds > 0
+                    ? `Try again in ${formatWait(lockoutSeconds)}`
+                    : {
+                        login: "Login",
+                        register: "Create Account",
+                        "forgot-password": "Send Reset Link",
+                        "reset-password": "Save New Password",
+                      }[page]}
               </button>
             </form>
 
-            <button
-              onClick={() =>
-                openPage(
-                  page === "register" ? "login" : "register"
-                )
-              }
-            >
-              {page === "register"
-                ? "Login instead"
-                : "Create an account"}
-            </button>
+            {page === "login" && (
+              <button onClick={() => openPage("register")}>
+                Create an account
+              </button>
+            )}
+
+            {page === "register" && (
+              <button onClick={() => openPage("login")}>
+                Login instead
+              </button>
+            )}
+
+            {page === "reset-password" && (
+              <button onClick={() => openPage("forgot-password")}>
+                Request a new link
+              </button>
+            )}
+
+            {page !== "login" && page !== "register" && (
+              <button onClick={() => openPage("login")}>
+                Back to Login
+              </button>
+            )}
 
             <button onClick={() => openPage("home")}>
               Back to Home
@@ -764,28 +1367,6 @@ const logout = () => {
           </section>
         )}
 
-        {/* Forgot password */}
-        {page === "forgot-password" && (
-          <section>
-            <h2>Reset Your Password</h2>
-
-            <p>
-              Automatic password reset by email isn't available yet.
-              To reset your password, contact the BookNest team from
-              the email address you registered with, and we'll help
-              you set a new one.
-            </p>
-
-            <p>
-              For your security, we will never ask for your current
-              password.
-            </p>
-
-            <button onClick={() => openPage("login")}>
-              Back to Login
-            </button>
-          </section>
-        )}
       </main>
     </div>
   );

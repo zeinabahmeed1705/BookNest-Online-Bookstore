@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 
 const API_URL = "http://localhost:3000/api/books";
 
-function BookManagement() {
+function BookManagement({ isAdmin = false, isLoggedIn = false }) {
   const emptyForm = {
     title: "",
     author: "",
@@ -28,12 +28,12 @@ function BookManagement() {
       setError("");
 
       const response = await fetch(API_URL);
+      const data = await response.json();
 
       if (!response.ok) {
-        throw new Error("Failed to load books.");
+        throw new Error(data.message || "Failed to load books.");
       }
 
-      const data = await response.json();
       setBooks(data.books || []);
     } catch (err) {
       setError(err.message);
@@ -57,15 +57,40 @@ function BookManagement() {
   // Add or update a book
   const handleSubmit = async (e) => {
     e.preventDefault();
+
     setError("");
     setMessage("");
+
+    if (editingId && !isAdmin) {
+      setError("Only admins can edit books.");
+      return;
+    }
 
     try {
       const bookData = {
         ...form,
+        title: form.title.trim(),
+        author: form.author.trim(),
+        description: form.description.trim(),
+        category: form.category.trim(),
         price: Number(form.price),
         stock: Number(form.stock),
       };
+
+      if (
+        !bookData.title ||
+        !bookData.author ||
+        !bookData.description ||
+        !bookData.category
+      ) {
+        setError("Please fill in all required fields.");
+        return;
+      }
+
+      if (bookData.price < 0 || bookData.stock < 0) {
+        setError("Price and stock cannot be negative.");
+        return;
+      }
 
       const url = editingId
         ? `${API_URL}/${editingId}`
@@ -73,11 +98,15 @@ function BookManagement() {
 
       const method = editingId ? "PUT" : "POST";
 
+      const headers = {
+        "Content-Type": "application/json",
+      };
+
+      // The session cookie identifies the admin
       const response = await fetch(url, {
         method,
-        headers: {
-          "Content-Type": "application/json",
-        },
+        credentials: "include",
+        headers,
         body: JSON.stringify(bookData),
       });
 
@@ -104,6 +133,10 @@ function BookManagement() {
 
   // Load book details into the form
   const handleEdit = (book) => {
+    if (!isAdmin) {
+      return;
+    }
+
     setForm({
       title: book.title,
       author: book.author,
@@ -121,6 +154,11 @@ function BookManagement() {
 
   // Delete a book
   const handleDelete = async (id) => {
+    if (!isAdmin || !isLoggedIn) {
+      setError("Only logged-in admins can delete books.");
+      return;
+    }
+
     if (!window.confirm("Are you sure you want to delete this book?")) {
       return;
     }
@@ -128,6 +166,7 @@ function BookManagement() {
     try {
       const response = await fetch(`${API_URL}/${id}`, {
         method: "DELETE",
+        credentials: "include",
       });
 
       const data = await response.json();
@@ -137,12 +176,14 @@ function BookManagement() {
       }
 
       setMessage("Book deleted successfully!");
+
       await fetchBooks();
     } catch (err) {
       setError(err.message);
     }
   };
 
+  // Cancel editing
   const handleCancel = () => {
     setForm(emptyForm);
     setEditingId(null);
@@ -152,14 +193,31 @@ function BookManagement() {
 
   return (
     <div className="book-management">
-      <h1>Book Management</h1>
-      <p>Manage the books available in BookNest.</p>
+      <h1>{isAdmin ? "Book Management" : "Add a Book"}</h1>
 
-      {message && <p className="success-message">{message}</p>}
-      {error && <p className="error-message">{error}</p>}
+      <p>
+        {isAdmin
+          ? "Manage the books available in BookNest."
+          : "Add a new book to the BookNest catalog."}
+      </p>
 
+      {message && (
+        <p className="success-message" role="status">
+          {message}
+        </p>
+      )}
+
+      {error && (
+        <p className="error-message" role="alert">
+          {error}
+        </p>
+      )}
+
+      {/* Add or Edit Book Form */}
       <section className="book-form-section">
-        <h2>{editingId ? "Edit Book" : "Add New Book"}</h2>
+        <h2>
+          {editingId ? "Edit Book" : "Add New Book"}
+        </h2>
 
         <form onSubmit={handleSubmit}>
           <input
@@ -235,6 +293,7 @@ function BookManagement() {
         </form>
       </section>
 
+      {/* Available Books */}
       <section className="books-list">
         <h2>Available Books ({books.length})</h2>
 
@@ -246,19 +305,24 @@ function BookManagement() {
           books.map((book) => (
             <div className="book-card" key={book._id}>
               <h3>{book.title}</h3>
+
               <p>Author: {book.author}</p>
               <p>Category: {book.category}</p>
               <p>Price: {book.price} EGP</p>
               <p>Stock: {book.stock}</p>
               <p>{book.description}</p>
 
-              <button onClick={() => handleEdit(book)}>
-                Edit
-              </button>
+              {isAdmin && (
+                <>
+                  <button onClick={() => handleEdit(book)}>
+                    Edit
+                  </button>
 
-              <button onClick={() => handleDelete(book._id)}>
-                Delete
-              </button>
+                  <button onClick={() => handleDelete(book._id)}>
+                    Delete
+                  </button>
+                </>
+              )}
             </div>
           ))
         )}

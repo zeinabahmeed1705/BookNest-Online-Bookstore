@@ -2,6 +2,7 @@
 const Book = require("../models/BookModel");
 
 // 1. CREATE a new book
+
 const createBook = async (req, res) => {
   try {
     const {
@@ -13,6 +14,18 @@ const createBook = async (req, res) => {
       stock,
       image,
     } = req.body;
+
+    // Check whether a book with the same title and author exists
+    const existingBook = await Book.findOne({
+      title: { $regex: `^${title.trim()}$`, $options: "i" },
+      author: { $regex: `^${author.trim()}$`, $options: "i" },
+    });
+
+    if (existingBook) {
+      return res.status(409).json({
+        message: "This book already exists.",
+      });
+    }
 
     const book = await Book.create({
       title,
@@ -36,6 +49,7 @@ const createBook = async (req, res) => {
     });
   }
 };
+
 
 // 2. READ all books
 const getBooks = async (req, res) => {

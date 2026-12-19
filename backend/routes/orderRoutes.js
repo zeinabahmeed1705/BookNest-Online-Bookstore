@@ -5,6 +5,7 @@ const protect = require("../middleware/authMiddleware");
 
 const {
   createOrder,
+  cancelOrder,
   getOrders,
   getOrderById,
   updateOrderStatus,
@@ -16,5 +17,6 @@ router.post("/", createOrder);
 router.get("/", getOrders);
 router.get("/:id", getOrderById);
 router.put("/:id", updateOrderStatus);
+router.post("/:id/cancel", cancelOrder);
 
 module.exports = router;

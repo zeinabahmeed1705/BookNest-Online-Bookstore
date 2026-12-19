@@ -27,6 +27,16 @@ const userSchema = new mongoose.Schema(
       enum: ["customer", "admin"],
       default: "customer",
     },
+
+    // Password reset: SHA-256 hash of the emailed token (never the token
+    // itself) and when it stops working
+    resetPasswordTokenHash: {
+      type: String,
+    },
+
+    resetPasswordExpires: {
+      type: Date,
+    },
   },
   { timestamps: true }
 );

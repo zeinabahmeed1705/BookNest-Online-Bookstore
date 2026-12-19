@@ -125,11 +125,50 @@ const formatWait = (seconds) => {
   return `${minutes}:${rest}`;
 };
 
+// Each password rule, for the live checklist under new-password fields
+const PASSWORD_RULES = [
+  {
+    id: "length",
+    label: `${PASSWORD_MIN_LENGTH}–${PASSWORD_MAX_LENGTH} characters`,
+    test: (value) =>
+      value.length >= PASSWORD_MIN_LENGTH &&
+      value.length <= PASSWORD_MAX_LENGTH,
+  },
+  { id: "letter", label: "At least one letter", test: (value) => /\p{L}/u.test(value) },
+  { id: "number", label: "At least one number", test: (value) => /\d/.test(value) },
+];
+
 const isValidPassword = (value) =>
-  value.length >= PASSWORD_MIN_LENGTH &&
-  value.length <= PASSWORD_MAX_LENGTH &&
-  /\p{L}/u.test(value) &&
-  /\d/.test(value);
+  PASSWORD_RULES.every((rule) => rule.test(value));
+
+// Text for each account form
+const AUTH_COPY = {
+  login: {
+    title: "Welcome Back",
+    intro: "Log in to see your cart, wishlist and orders.",
+    submit: "Log In",
+    busy: "Logging in…",
+  },
+  register: {
+    title: "Create Your Account",
+    intro: "Join BookNest to save books, order online and write reviews.",
+    submit: "Create Account",
+    busy: "Creating your account…",
+  },
+  "forgot-password": {
+    title: "Reset Your Password",
+    intro:
+      "Enter the email address you registered with and we'll send you a link to choose a new password.",
+    submit: "Send Reset Link",
+    busy: "Sending…",
+  },
+  "reset-password": {
+    title: "Choose a New Password",
+    intro: "Pick a new password for your BookNest account.",
+    submit: "Save New Password",
+    busy: "Saving…",
+  },
+};
 
 function App() {
   const [page, setPage] = useState(getInitialPage);
@@ -145,6 +184,11 @@ function App() {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [capsLockOn, setCapsLockOn] = useState(false);
+
+  // Where to go after logging in, when the user was sent to the login
+  // form from somewhere else (e.g. "Add to Cart"): { page, book }
+  const [returnTo, setReturnTo] = useState(null);
 
   // Login/register form errors
   const [formErrors, setFormErrors] = useState([]); // [{ field?, message }]
@@ -224,6 +268,10 @@ function App() {
     confirmPassword.length > 0 &&
     password !== confirmPassword;
 
+  // "✓ Passwords match" once both fields agree
+  const passwordsMatch =
+    confirmPassword.length > 0 && password === confirmPassword;
+
   // "Passwords do not match" under the field: while typing, and after a
   // submit (when it is also in the error list at the top of the form)
   const confirmMismatchShown =
@@ -239,6 +287,7 @@ function App() {
     setConfirmPassword("");
     setConfirmTouched(false);
     setShowPassword(false);
+    setCapsLockOn(false);
     setMessage("");
     setFormErrors([]);
     setInvalidFields([]);
@@ -353,6 +402,13 @@ function App() {
       "aria-invalid": !!isInvalid,
       "aria-describedby": describedBy || undefined,
     };
+  };
+
+  // Warn when Caps Lock is on while typing a password
+  const checkCapsLock = (event) => {
+    if (typeof event.getModifierState === "function") {
+      setCapsLockOn(event.getModifierState("CapsLock"));
+    }
   };
 
   // Check the form before sending and show every problem at once;
@@ -636,19 +692,22 @@ useEffect(() => {
       }
 
       // The server set the session cookie; remember who logged in
-      if (data.user) {
-        setUser(data.user);
-      }
+      setUser(data.user);
+      setName("");
 
-      setMessage(data.message || "Success!", "success");
+      const firstName = data.user?.name?.trim().split(/\s+/)[0];
+      const greeting = firstName ? `, ${firstName}` : "";
+      setMessage(
+        page === "register"
+          ? `Welcome to BookNest${greeting}! Your account is ready.`
+          : `Welcome back${greeting}!`,
+        "success"
+      );
 
-      if (page === "register") {
-        setPage("books");
-        setName("");
-      } else {
-        setPage("books");
-        await loadCart();
-      }
+      // Back to where the user was asked to log in, or the catalog
+      if (returnTo?.book) setSelectedBook(returnTo.book);
+      setPage(returnTo?.page || "books");
+      setReturnTo(null);
     } catch {
       // No response at all: the backend is down or unreachable
       showFormError(
@@ -666,7 +725,17 @@ useEffect(() => {
     resetForm({
       keepEmail: AUTH_PAGES.includes(page) && AUTH_PAGES.includes(nextPage),
     });
+    // Leaving the account forms some other way: forget the return page
+    if (!AUTH_PAGES.includes(nextPage)) setReturnTo(null);
     setPage(nextPage);
+  };
+
+  // Send the user to the login form and bring them back here afterwards
+  const sendToLogin = (text) => {
+    setReturnTo({ page, book: selectedBook });
+    resetForm();
+    setPage("login");
+    if (text) setMessage(text);
   };
 
   // Pages that need an account: wait for the session check, then show
@@ -679,10 +748,10 @@ useEffect(() => {
     if (!isLoggedIn) {
       return (
         <section>
-          <p>Please login to view your {what}.</p>
+          <p>Please log in to view your {what}.</p>
 
-          <button onClick={() => openPage("login")}>
-            Login
+          <button onClick={() => sendToLogin()}>
+            Log In
           </button>
         </section>
       );
@@ -715,10 +784,7 @@ useEffect(() => {
   const addToCart = async (bookId) => {
     setMessage("");
     if (!user) {
-      setMessage(
-        "Please login first to add books to your cart."
-      );
-      setPage("login");
+      sendToLogin("Please log in first to add books to your cart.");
       return;
     }
 
@@ -756,8 +822,7 @@ useEffect(() => {
   const addToWishlist = async (bookId) => {
     setMessage("");
     if (!user) {
-      setMessage("Please login first to use your wishlist.");
-      setPage("login");
+      sendToLogin("Please log in first to use your wishlist.");
       return;
     }
 
@@ -929,11 +994,11 @@ const logout = async () => {
           ) : (
             <>
               <button onClick={() => openPage("login")}>
-                Login
+                Log In
               </button>
 
               <button onClick={() => openPage("register")}>
-                Register
+                Sign Up
               </button>
             </>
           )}
@@ -1179,7 +1244,7 @@ const logout = async () => {
             isLoggedIn={isLoggedIn}
             userId={user?.id}
             onBack={() => openPage("books")}
-            onLogin={() => openPage("login")}
+            onLogin={() => sendToLogin()}
           />
         )}
 
@@ -1208,32 +1273,19 @@ const logout = async () => {
           )}
 
         {/* Login, registration, forgot and reset password */}
-        {AUTH_PAGES.includes(page) && (
-          <section>
-            <h2>
-              {
-                {
-                  login: "Welcome Back",
-                  register: "Create Your Account",
-                  "forgot-password": "Reset Your Password",
-                  "reset-password": "Choose a New Password",
-                }[page]
-              }
-            </h2>
+        {AUTH_PAGES.includes(page) && !authChecked && (
+          <p role="status">Loading…</p>
+        )}
 
-            {page === "forgot-password" && (
-              <p>
-                Enter the email address you registered with and we'll
-                send you a link to choose a new password.
-              </p>
-            )}
+        {AUTH_PAGES.includes(page) && authChecked && (
+          <section className="auth-card" aria-labelledby="auth-title">
+            <h2 id="auth-title">{AUTH_COPY[page].title}</h2>
 
-            {page === "reset-password" && !resetToken && (
-              <p>
-                This page needs the link from your reset email. Request
-                a new link below if yours has expired.
-              </p>
-            )}
+            <p className="auth-intro">
+              {page === "reset-password" && !resetToken
+                ? "This page needs the link from your reset email. Request a new link below if yours has expired."
+                : AUTH_COPY[page].intro}
+            </p>
 
             <form onSubmit={handleSubmit} noValidate>
               {formErrors.length > 0 && (
@@ -1272,7 +1324,8 @@ const logout = async () => {
                     name="name"
                     type="text"
                     autoComplete="name"
-                    placeholder="Full Name"
+                    autoCapitalize="words"
+                    placeholder="e.g. Sara Ali"
                     value={name}
                     maxLength={NAME_MAX_LENGTH}
                     onChange={updateField(setName, "name")}
@@ -1289,8 +1342,16 @@ const logout = async () => {
                     id="auth-email"
                     name="email"
                     type="email"
-                    autoComplete="email"
-                    placeholder="Email Address"
+                    inputMode="email"
+                    // "username" lets password managers save and fill
+                    // the email together with the password
+                    autoComplete={
+                      page === "forgot-password" ? "email" : "username"
+                    }
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    placeholder="you@example.com"
                     value={email}
                     maxLength={EMAIL_MAX_LENGTH}
                     onChange={updateField(setEmail, "email")}
@@ -1302,9 +1363,23 @@ const logout = async () => {
 
               {page !== "forgot-password" && (
                 <div className="form-field">
-                  <label htmlFor="auth-password">
-                    {page === "reset-password" ? "New password" : "Password"}
-                  </label>
+                  <div className="label-row">
+                    <label htmlFor="auth-password">
+                      {page === "reset-password" ? "New password" : "Password"}
+                    </label>
+                    {page === "login" && (
+                      <a
+                        href="#forgot-password"
+                        className="text-link"
+                        onClick={(event) => {
+                          event.preventDefault();
+                          openPage("forgot-password");
+                        }}
+                      >
+                        Forgot password?
+                      </a>
+                    )}
+                  </div>
                   <div className="password-row">
                     <input
                       id="auth-password"
@@ -1315,7 +1390,9 @@ const logout = async () => {
                           ? "current-password"
                           : "new-password"
                       }
-                      placeholder="Password"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
                       value={password}
                       minLength={
                         page === "login"
@@ -1324,17 +1401,28 @@ const logout = async () => {
                       }
                       maxLength={PASSWORD_MAX_LENGTH}
                       onChange={updateField(setPassword, "password")}
+                      onKeyDown={checkCapsLock}
+                      onKeyUp={checkCapsLock}
+                      onBlur={() => setCapsLockOn(false)}
                       required
                       {...fieldA11y(
                         "password",
-                        page === "login" ? undefined : "password-hint"
+                        [
+                          page === "login" ? null : "password-rules",
+                          capsLockOn ? "caps-lock-warning" : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" ") || undefined
                       )}
                     />
                     <button
                       type="button"
                       className="password-toggle"
-                      aria-controls="auth-password"
-                      aria-pressed={showPassword}
+                      aria-controls={
+                        page === "login"
+                          ? "auth-password"
+                          : "auth-password auth-confirm-password"
+                      }
                       aria-label={
                         showPassword ? "Hide password" : "Show password"
                       }
@@ -1343,11 +1431,30 @@ const logout = async () => {
                       {showPassword ? "Hide" : "Show"}
                     </button>
                   </div>
-                  {page !== "login" && (
-                    <p id="password-hint" className="field-hint">
-                      8–72 characters, with at least one letter and one
-                      number.
+
+                  {capsLockOn && (
+                    <p id="caps-lock-warning" className="field-warning">
+                      Caps Lock is on
                     </p>
+                  )}
+
+                  {page !== "login" && (
+                    <ul id="password-rules" className="password-rules">
+                      {PASSWORD_RULES.map((rule) => {
+                        const met = rule.test(password);
+                        return (
+                          <li key={rule.id} className={met ? "met" : ""}>
+                            <span aria-hidden="true">
+                              {met ? "✓" : "•"}
+                            </span>{" "}
+                            {rule.label}
+                            <span className="visually-hidden">
+                              {met ? " (done)" : " (not yet)"}
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
                   )}
                 </div>
               )}
@@ -1362,7 +1469,9 @@ const logout = async () => {
                     name="confirmPassword"
                     type={showPassword ? "text" : "password"}
                     autoComplete="new-password"
-                    placeholder="Confirm Password"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     value={confirmPassword}
                     maxLength={PASSWORD_MAX_LENGTH}
                     onChange={(event) => {
@@ -1372,6 +1481,9 @@ const logout = async () => {
                         "confirmPassword"
                       )(event);
                     }}
+                    onKeyDown={checkCapsLock}
+                    onKeyUp={checkCapsLock}
+                    onBlur={() => setCapsLockOn(false)}
                     required
                     {...fieldA11y(
                       "confirmPassword",
@@ -1388,29 +1500,23 @@ const logout = async () => {
                   />
                   <p
                     id="confirm-password-match"
-                    className="field-error"
+                    className={
+                      confirmMismatchShown ? "field-error" : "field-success"
+                    }
                     aria-live="polite"
                   >
-                    {confirmMismatchShown ? "Passwords do not match" : ""}
+                    {confirmMismatchShown
+                      ? "Passwords do not match"
+                      : passwordsMatch
+                        ? "✓ Passwords match"
+                        : ""}
                   </p>
                 </div>
               )}
 
-              {page === "login" && (
-                <a
-                  href="#forgot-password"
-                  className="forgot-link"
-                  onClick={(event) => {
-                    event.preventDefault();
-                    openPage("forgot-password");
-                  }}
-                >
-                  Forgot password?
-                </a>
-              )}
-
               <button
                 type="submit"
+                className="auth-submit"
                 disabled={
                   loading ||
                   lockoutSeconds > 0 ||
@@ -1419,45 +1525,66 @@ const logout = async () => {
                 aria-busy={loading}
               >
                 {loading
-                  ? "Please wait…"
+                  ? AUTH_COPY[page].busy
                   : lockoutSeconds > 0
                     ? `Try again in ${formatWait(lockoutSeconds)}`
-                    : {
-                        login: "Login",
-                        register: "Create Account",
-                        "forgot-password": "Send Reset Link",
-                        "reset-password": "Save New Password",
-                      }[page]}
+                    : AUTH_COPY[page].submit}
               </button>
             </form>
 
-            {page === "login" && (
-              <button onClick={() => openPage("register")}>
-                Create an account
-              </button>
-            )}
+            <div className="auth-links">
+              {page === "login" && (
+                <p>
+                  New to BookNest?{" "}
+                  <button
+                    type="button"
+                    className="link-button"
+                    onClick={() => openPage("register")}
+                  >
+                    Create an account
+                  </button>
+                </p>
+              )}
 
-            {page === "register" && (
-              <button onClick={() => openPage("login")}>
-                Login instead
-              </button>
-            )}
+              {page === "register" && (
+                <p>
+                  Already have an account?{" "}
+                  <button
+                    type="button"
+                    className="link-button"
+                    onClick={() => openPage("login")}
+                  >
+                    Log in
+                  </button>
+                </p>
+              )}
 
-            {page === "reset-password" && (
-              <button onClick={() => openPage("forgot-password")}>
-                Request a new link
-              </button>
-            )}
+              {page === "reset-password" && (
+                <p>
+                  Link expired?{" "}
+                  <button
+                    type="button"
+                    className="link-button"
+                    onClick={() => openPage("forgot-password")}
+                  >
+                    Request a new one
+                  </button>
+                </p>
+              )}
 
-            {page !== "login" && page !== "register" && (
-              <button onClick={() => openPage("login")}>
-                Back to Login
-              </button>
-            )}
-
-            <button onClick={() => openPage("home")}>
-              Back to Home
-            </button>
+              {page !== "login" && page !== "register" && (
+                <p>
+                  Remembered it?{" "}
+                  <button
+                    type="button"
+                    className="link-button"
+                    onClick={() => openPage("login")}
+                  >
+                    Back to login
+                  </button>
+                </p>
+              )}
+            </div>
           </section>
         )}
 

@@ -171,7 +171,8 @@ section form .password-toggle:hover {
 }
 
 section form .password-toggle:focus-visible,
-.forgot-link:focus-visible {
+.text-link:focus-visible,
+.link-button:focus-visible {
   outline: 2px solid #37684d;
   outline-offset: 2px;
 }
@@ -181,16 +182,6 @@ main .field-hint {
   font-size: 13px;
   line-height: 1.4;
   color: #66736a;
-}
-
-.forgot-link {
-  align-self: flex-end;
-  font-size: 14px;
-  color: #244b38;
-}
-
-.forgot-link:hover {
-  color: #37684d;
 }
 
 /* Form feedback (darker red/green for readable contrast) */
@@ -397,4 +388,126 @@ main .field-error {
   align-self: center;
   color: #e5eadf;
   font-weight: bold;
+}
+
+/* Account forms (login, sign-up, password reset) */
+section.auth-card {
+  max-width: 420px;
+}
+
+section.auth-card h2 {
+  margin-bottom: 6px;
+}
+
+main .auth-intro {
+  margin: 0;
+  font-size: 15px;
+}
+
+section.auth-card form {
+  margin: 26px 0 18px;
+}
+
+section.auth-card input::placeholder {
+  color: #9aa59c;
+}
+
+.label-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.text-link,
+section .link-button {
+  color: #244b38;
+  font-size: 14px;
+  font-weight: bold;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.text-link:hover,
+section .link-button:hover {
+  color: #37684d;
+}
+
+/* A button that looks like a link */
+section .link-button,
+section p .link-button {
+  background: none;
+  border: none;
+  padding: 0;
+  margin: 0;
+  width: auto;
+  font-size: inherit;
+  cursor: pointer;
+}
+
+section .link-button:hover {
+  background: none;
+}
+
+section form .auth-submit {
+  margin-top: 8px;
+  padding: 14px 24px;
+  font-size: 16px;
+}
+
+.auth-links {
+  border-top: 1px solid #e8ece6;
+  padding-top: 16px;
+}
+
+main .auth-links p {
+  margin: 0;
+  font-size: 15px;
+}
+
+/* Live password checklist */
+main .password-rules {
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: #66736a;
+}
+
+main .password-rules li.met {
+  color: #1e7a3c;
+  font-weight: bold;
+}
+
+main .field-warning {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: #8a5300;
+  font-weight: bold;
+}
+
+main .field-success {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: #1e7a3c;
+  font-weight: bold;
+}
+
+/* Read by screen readers, not shown */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }

@@ -210,6 +210,7 @@ test("login gives the same error for unknown email and wrong password", async ()
   const wrong = await login("known@example.com", "wrong-password1", newIp());
 
   assert.equal(unknown.status, 401);
+  assert.equal(unknown.body.message, "Invalid email or password");
   assert.deepEqual(unknown.body, wrong.body);
 });
 
@@ -227,7 +228,38 @@ test("flag off: register auto-logs in, and a taken email gets 409", async () => 
 
   const taken = await register("FRESH@example.com", newIp());
   assert.equal(taken.status, 409);
+  assert.equal(taken.body.message, "Email already in use");
   assert.equal(taken.body.field, "email");
+});
+
+test("register and login never return the password hash", async () => {
+  delete process.env.REGISTER_HIDE_EXISTING_EMAILS;
+
+  const created = await register("nohash@example.com", newIp());
+  const loggedIn = await login("nohash@example.com", "newpass123", newIp());
+
+  for (const result of [created, loggedIn]) {
+    const text = JSON.stringify(result.body);
+    assert.equal(result.body.user.password, undefined);
+    assert.doesNotMatch(text, /\$2[aby]\$/, "no bcrypt hash in the body");
+  }
+
+  // Stored as a bcrypt hash, not the plain password
+  const stored = users.find((user) => user.email === "nohash@example.com");
+  assert.ok(await bcrypt.compare("newpass123", stored.password));
+});
+
+test("the User model never serializes the password or reset token", () => {
+  const user = new User({
+    name: "Reader",
+    email: "json@example.com",
+    password: "$2b$10$abcdefghijklmnopqrstuv",
+    resetPasswordTokenHash: "abc",
+  });
+  const json = user.toJSON();
+  assert.equal(json.password, undefined);
+  assert.equal(json.resetPasswordTokenHash, undefined);
+  assert.equal(json.email, "json@example.com");
 });
 
 test("flag on: register gives identical responses for new and taken emails", async () => {
@@ -468,8 +500,8 @@ test("CSRF: requests that change data from another website are refused", async (
 });
 
 test("CORS allows credentials only for the frontend origin", async () => {
-  const preflight = (origin) =>
-    fetch(`${baseUrl}/api/auth/login`, {
+  const preflight = (origin, path = "login") =>
+    fetch(`${baseUrl}/api/auth/${path}`, {
       method: "OPTIONS",
       headers: {
         Origin: origin,
@@ -481,6 +513,11 @@ test("CORS allows credentials only for the frontend origin", async () => {
   const allowed = await preflight("http://localhost:5173");
   assert.equal(allowed.headers.get("access-control-allow-origin"), "http://localhost:5173");
   assert.equal(allowed.headers.get("access-control-allow-credentials"), "true");
+
+  // The forgot-password preflight names the origin, never "*"
+  const forgot = await preflight("http://localhost:5173", "forgot-password");
+  assert.equal(forgot.headers.get("access-control-allow-origin"), "http://localhost:5173");
+  assert.equal(forgot.headers.get("access-control-allow-credentials"), "true");
 
   const other = await preflight("https://evil.example");
   assert.equal(other.headers.get("access-control-allow-origin"), null);

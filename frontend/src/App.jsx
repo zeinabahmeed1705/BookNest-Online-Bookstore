@@ -54,6 +54,30 @@ const RESET_TOKEN_FROM_URL = (() => {
   return token;
 })();
 
+// Pages that can be restored after a refresh. Book details and reviews
+// need a selected book, which isn't kept, so they reopen the catalog.
+const PAGE_STORAGE_KEY = "booknest-page";
+const RESTORABLE_PAGES = [
+  "home",
+  "books",
+  "cart",
+  "wishlist",
+  "orders",
+  "admin",
+  "add-book",
+  "login",
+  "register",
+  "forgot-password",
+];
+const PAGE_ON_REFRESH = { "book-details": "books", reviews: "books" };
+
+const getInitialPage = () => {
+  if (RESET_TOKEN_FROM_URL) return "reset-password";
+
+  const saved = sessionStorage.getItem(PAGE_STORAGE_KEY);
+  return RESTORABLE_PAGES.includes(saved) ? saved : "home";
+};
+
 // Pages that use the shared account form
 const AUTH_PAGES = [
   "login",
@@ -108,12 +132,13 @@ const isValidPassword = (value) =>
   /\d/.test(value);
 
 function App() {
-  const [page, setPage] = useState(
-    RESET_TOKEN_FROM_URL ? "reset-password" : "home"
-  );
+  const [page, setPage] = useState(getInitialPage);
   const [resetToken, setResetToken] = useState(RESET_TOKEN_FROM_URL);
 
   const [user, setUser] = useState(null);
+  // False until the server has said whether the session cookie is valid,
+  // so a refresh doesn't flash "Please login" on protected pages
+  const [authChecked, setAuthChecked] = useState(false);
 
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -138,6 +163,8 @@ function App() {
   const [messageText, setMessageText] = useState("");
   const [messageType, setMessageType] = useState("");
   const [loading, setLoading] = useState(false);
+  // Blocks a second submit before the disabled button has re-rendered
+  const submittingRef = useRef(false);
 
   const [books, setBooks] = useState([]);
   const [selectedBook, setSelectedBook] = useState(null);
@@ -197,10 +224,17 @@ function App() {
     confirmPassword.length > 0 &&
     password !== confirmPassword;
 
-  // Reset login and registration forms
-  const resetForm = () => {
+  // "Passwords do not match" under the field: while typing, and after a
+  // submit (when it is also in the error list at the top of the form)
+  const confirmMismatchShown =
+    showMismatch ||
+    formErrors.some((error) => error.field === "confirmPassword");
+
+  // Reset login and registration forms.
+  // keepEmail: keep what was typed when moving between account forms
+  const resetForm = ({ keepEmail = false } = {}) => {
     setName("");
-    setEmail("");
+    if (!keepEmail) setEmail("");
     setPassword("");
     setConfirmPassword("");
     setConfirmTouched(false);
@@ -218,7 +252,15 @@ function App() {
       .filter(Boolean)
       .concat(extraFields);
 
-    setFormErrors(errors);
+    // A general error (no field) that is about some fields, such as
+    // "Invalid email or password", clears when one of them is edited
+    setFormErrors(
+      errors.map((error) =>
+        !error.field && extraFields.length > 0
+          ? { ...error, fields: extraFields }
+          : error
+      )
+    );
     setInvalidFields([...new Set(fields)]);
     setErrorCount((count) => count + 1);
   };
@@ -268,15 +310,27 @@ function App() {
       ? Math.max(0, Math.ceil((lockout.until - now) / 1000))
       : 0;
 
-  // Update a field and clear its error state
+  // Update a field and clear its error as soon as the user types in it.
+  // A general error about this field (e.g. "Invalid email or password")
+  // clears too, together with the other fields it marked.
   const updateField = (setter, field) => (event) => {
     setter(event.target.value);
 
-    if (invalidFields.includes(field)) {
-      setInvalidFields((fields) =>
-        fields.filter((item) => item !== field)
-      );
-    }
+    const isAboutField = (error) =>
+      error.field === field || error.fields?.includes(field);
+    const cleared = formErrors.filter(isAboutField);
+
+    if (cleared.length === 0 && !invalidFields.includes(field)) return;
+
+    const clearedFields = new Set([
+      field,
+      ...cleared.flatMap((error) => error.fields || []),
+    ]);
+
+    setFormErrors((errors) => errors.filter((error) => !isAboutField(error)));
+    setInvalidFields((fields) =>
+      fields.filter((item) => !clearedFields.has(item))
+    );
   };
 
   // Accessibility props for a form field
@@ -296,7 +350,7 @@ function App() {
 
     return {
       ref: fieldRefs[field],
-      "aria-invalid": isInvalid ? "true" : undefined,
+      "aria-invalid": !!isInvalid,
       "aria-describedby": describedBy || undefined,
     };
   };
@@ -447,9 +501,29 @@ useEffect(() => {
       credentials: "include",
     })
       .then((response) => (response.ok ? response.json() : null))
-      .then((data) => setUser(data?.user || null))
-      .catch(() => setUser(null));
+      .then((data) => {
+        const sessionUser = data?.user || null;
+        setUser(sessionUser);
+
+        // Already logged in (e.g. after a refresh): skip the login form
+        if (sessionUser) {
+          setPage((current) =>
+            current === "login" || current === "register" ? "books" : current
+          );
+        }
+      })
+      .catch(() => setUser(null))
+      .finally(() => setAuthChecked(true));
   }, []);
+
+  // Remember the page, so a refresh reopens it
+  useEffect(() => {
+    const saved = PAGE_ON_REFRESH[page] || page;
+    if (RESTORABLE_PAGES.includes(saved)) {
+      sessionStorage.setItem(PAGE_STORAGE_KEY, saved);
+    }
+  }, [page]);
+
 
   // Login, register, forgot password and reset password
   const handleSubmit = async (event) => {
@@ -459,9 +533,11 @@ useEffect(() => {
     setFormErrors([]);
     setInvalidFields([]);
 
+    if (submittingRef.current) return;
     if (lockoutSeconds > 0) return;
     if (!validateAuthForm()) return;
 
+    submittingRef.current = true;
     setLoading(true);
 
     const endpoint = page;
@@ -579,14 +655,60 @@ useEffect(() => {
         "Server unavailable. Please check your connection or try again later."
       );
     } finally {
+      submittingRef.current = false;
       setLoading(false);
     }
   };
 
-  // Navigate between pages
+  // Navigate between pages. The typed email is kept when moving between
+  // the login, register and forgot-password forms.
   const openPage = (nextPage) => {
-    resetForm();
+    resetForm({
+      keepEmail: AUTH_PAGES.includes(page) && AUTH_PAGES.includes(nextPage),
+    });
     setPage(nextPage);
+  };
+
+  // Pages that need an account: wait for the session check, then show
+  // the page or ask the user to log in
+  const requireLogin = (what, content) => {
+    if (!authChecked) {
+      return <p role="status">Loading…</p>;
+    }
+
+    if (!isLoggedIn) {
+      return (
+        <section>
+          <p>Please login to view your {what}.</p>
+
+          <button onClick={() => openPage("login")}>
+            Login
+          </button>
+        </section>
+      );
+    }
+
+    return content;
+  };
+
+  // Pages for admins only
+  const requireAdmin = (content) => {
+    if (!authChecked) {
+      return <p role="status">Loading…</p>;
+    }
+
+    if (user?.role !== "admin") {
+      return (
+        <section>
+          <p>Access denied. Admins only.</p>
+          <button onClick={() => openPage("home")}>
+            Back to Home
+          </button>
+        </section>
+      );
+    }
+
+    return content;
   };
 
   // Add a book to the shopping cart
@@ -796,7 +918,7 @@ const logout = async () => {
             </>
           )}
 
-          {isLoggedIn ? (
+          {!authChecked ? null : isLoggedIn ? (
             <>
               <span className="nav-user">Hi, {user.name}</span>
 
@@ -1022,13 +1144,12 @@ const logout = async () => {
         )}
 
         {/* Public Add Book Page */}
-        {page === "add-book" && (
-          <BookManagement isAdmin={false} />
-        )}
+        {page === "add-book" &&
+          requireAdmin(<BookManagement isAdmin={false} />)}
 
         {/* Admin Dashboard */}
-        {page === "admin" && (
-          user?.role === "admin" ? (
+        {page === "admin" &&
+          requireAdmin(
             <section>
               <h2>Admin Dashboard</h2>
 
@@ -1037,34 +1158,18 @@ const logout = async () => {
                 isLoggedIn={isLoggedIn}
               />
             </section>
-          ) : (
-            <section>
-              <p>Access denied. Admins only.</p>
-              <button onClick={() => openPage("home")}>
-                Back to Home
-              </button>
-            </section>
-          )
-        )}
+          )}
 
         {/* Wishlist */}
-        {page === "wishlist" && (
-          isLoggedIn ? (
+        {page === "wishlist" &&
+          requireLogin(
+            "wishlist",
             <Wishlist
               isLoggedIn={isLoggedIn}
               onCartChanged={loadCart}
               onBack={() => openPage("books")}
             />
-          ) : (
-            <section>
-              <p>Please login to view your wishlist.</p>
-
-              <button onClick={() => openPage("login")}>
-                Login
-              </button>
-            </section>
-          )
-        )}
+          )}
 
         {/* Book Reviews */}
         {page === "reviews" && selectedBook && (
@@ -1079,46 +1184,28 @@ const logout = async () => {
         )}
 
         {/* Shopping Cart */}
-        {page === "cart" && (
-          isLoggedIn ? (
+        {page === "cart" &&
+          requireLogin(
+            "shopping cart",
             <ShoppingCart
               cartItems={cartItems}
               onRemoveItem={removeFromCart}
               onUpdateQuantity={updateQuantity}
               onCheckout={() => openPage("orders")}
             />
-          ) : (
-            <section>
-              <p>
-                Please login to view your shopping cart.
-              </p>
-
-              <button onClick={() => openPage("login")}>
-                Login
-              </button>
-            </section>
-          )
-        )}
+          )}
 
         {/* Order Management */}
-        {page === "orders" && (
-          isLoggedIn ? (
+        {page === "orders" &&
+          requireLogin(
+            "orders",
             <OrderManagement
               cartItems={cartItems}
               isLoggedIn={isLoggedIn}
               onOrderPlaced={refreshAfterOrder}
               onOrderCancelled={refreshAfterOrder}
             />
-          ) : (
-            <section>
-              <p>Please login to view your orders.</p>
-
-              <button onClick={() => openPage("login")}>
-                Login
-              </button>
-            </section>
-          )
-        )}
+          )}
 
         {/* Login, registration, forgot and reset password */}
         {AUTH_PAGES.includes(page) && (
@@ -1288,13 +1375,15 @@ const logout = async () => {
                     required
                     {...fieldA11y(
                       "confirmPassword",
-                      showMismatch ? "confirm-password-match" : undefined
+                      // After a submit the error list already describes it
+                      confirmMismatchShown &&
+                        !invalidFields.includes("confirmPassword")
+                        ? "confirm-password-match"
+                        : undefined
                     )}
                     aria-invalid={
-                      showMismatch ||
+                      confirmMismatchShown ||
                       invalidFields.includes("confirmPassword")
-                        ? "true"
-                        : undefined
                     }
                   />
                   <p
@@ -1302,7 +1391,7 @@ const logout = async () => {
                     className="field-error"
                     aria-live="polite"
                   >
-                    {showMismatch ? "Passwords do not match" : ""}
+                    {confirmMismatchShown ? "Passwords do not match" : ""}
                   </p>
                 </div>
               )}

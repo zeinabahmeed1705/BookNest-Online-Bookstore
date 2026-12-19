@@ -36,7 +36,7 @@ const isValidPassword = (password) => {
  * REGISTER_HIDE_EXISTING_EMAILS (in .env): what /register says when the
  * email is already taken.
  *
- * - false (default): 409 "An account with this email already exists."
+ * - false (default): 409 "Email already in use".
  *   Clear for users and keeps auto-login after sign-up, but anyone can
  *   use the endpoint to check whether an email has a BookNest account.
  * - true: the same 202 response whether or not the email was taken, so
@@ -54,6 +54,10 @@ const GENERIC_REGISTER_MESSAGE =
 // Compared against when the email is unknown, so a login for a missing
 // account takes as long as one with a wrong password.
 const DUMMY_PASSWORD_HASH = bcrypt.hashSync("booknest-timing-check", 10);
+
+// Same message for an unknown email and a wrong password, so the login
+// form can't be used to find out which emails have accounts
+const INVALID_LOGIN_MESSAGE = "Invalid email or password";
 
 const PASSWORD_RULE_MESSAGE =
   "Password must be 8–72 characters and include letters and numbers";
@@ -76,7 +80,7 @@ const sendEmailTaken = (res) => {
   }
 
   return res.status(409).json({
-    message: "An account with this email already exists.",
+    message: "Email already in use",
     field: "email",
   });
 };
@@ -205,7 +209,7 @@ const login = async (req, res, next) => {
       await bcrypt.compare(password, DUMMY_PASSWORD_HASH);
 
       return res.status(401).json({
-        message: "Invalid email or password.",
+        message: INVALID_LOGIN_MESSAGE,
       });
     }
 
@@ -217,7 +221,7 @@ const login = async (req, res, next) => {
 
     if (!isPasswordCorrect) {
       return res.status(401).json({
-        message: "Invalid email or password.",
+        message: INVALID_LOGIN_MESSAGE,
       });
     }
 

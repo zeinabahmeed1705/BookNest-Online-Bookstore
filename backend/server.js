@@ -87,6 +87,11 @@ app.use((err, req, res, next) => {
 
 // Connect to database and start server (skipped when tests import the app)
 if (require.main === module) {
+  if (!process.env.JWT_SECRET) {
+    console.error("JWT_SECRET is not set. Add it to backend/.env (see .env.example).");
+    process.exit(1);
+  }
+
   connectDB().then(() => {
     app.listen(PORT, () => {
       console.log(`BookNest backend running on port ${PORT}`);

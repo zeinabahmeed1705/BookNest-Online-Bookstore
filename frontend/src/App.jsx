@@ -574,8 +574,9 @@ useEffect(() => {
         await loadCart();
       }
     } catch {
+      // No response at all: the backend is down or unreachable
       showFormError(
-        "Could not connect to the server. Please try again."
+        "Server unavailable. Please check your connection or try again later."
       );
     } finally {
       setLoading(false);
@@ -796,9 +797,13 @@ const logout = async () => {
           )}
 
           {isLoggedIn ? (
-            <button onClick={logout}>
-              Logout
-            </button>
+            <>
+              <span className="nav-user">Hi, {user.name}</span>
+
+              <button onClick={logout}>
+                Logout
+              </button>
+            </>
           ) : (
             <>
               <button onClick={() => openPage("login")}>
